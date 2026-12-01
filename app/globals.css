@@ -138,3 +138,10 @@ textarea{width:100%;min-height:170px;font:13px/1.45 ui-monospace,Menlo,monospace
   .controls button{padding:4px 9px;font-size:11px}
   .status{font-size:11px}
 }
+
+/* daftar order bisa di-scroll; globe bisa digeser */
+#list{overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;scrollbar-width:thin;scrollbar-color:#2a3350 transparent;min-height:0}
+#list::-webkit-scrollbar{width:6px}#list::-webkit-scrollbar-thumb{background:#2a3350;border-radius:6px}
+.globe canvas{cursor:grab;touch-action:none}
+.globe canvas.grab{cursor:grabbing}
+.goal{pointer-events:none}

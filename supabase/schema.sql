@@ -82,7 +82,7 @@ as $$
     'feed', coalesce((
       select jsonb_agg(f order by f.paid_at desc) from (
         select id, amount, paid_at, lat, lng from v, b
-        where paid_at >= d0 order by paid_at desc limit 14
+        where paid_at >= d0 order by paid_at desc limit 50
       ) f), '[]'::jsonb)
   );
 $$;

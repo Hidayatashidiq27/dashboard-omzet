@@ -72,7 +72,7 @@ export function startDashboard(): () => void {
     const ul = $("list");
     ul.querySelector(".empty")?.remove();
     ul.insertAdjacentHTML("afterbegin", liHTML(o, true));
-    while (ul.children.length > 14) ul.lastElementChild.remove();
+    while (ul.children.length > 50) ul.lastElementChild.remove();
   }
   timers.push(setInterval(() => { document.querySelectorAll("small[data-t]").forEach((s) => (s.textContent = ago(s.dataset.t))); chart(); }, 15000));
 
@@ -125,12 +125,29 @@ export function startDashboard(): () => void {
   const sizeG = () => { DPR = Math.min(2, devicePixelRatio || 1); GW = gc.clientWidth; GH = gc.clientHeight; gc.width = GW * DPR; gc.height = GH * DPR; };
   const roG = new ResizeObserver(sizeG); roG.observe(gc);
   const R2D = Math.PI / 180;
-  let lam0 = 118; const phi0 = -3;
+  let lam0 = 118, phi0 = -3;
+  // Geser globe (mouse / jari): kiri-kanan memutar, atas-bawah memiringkan. Diam 30 dtk → kembali ke Indonesia.
+  let dLam = 0, dPhi = 0, drag = null, lastTouch = -1e9;
+  const onDown = (e) => { drag = { x: e.clientX, y: e.clientY, l: dLam, p: dPhi, id: e.pointerId }; try { gc.setPointerCapture(e.pointerId); } catch {} gc.classList.add("grab"); lastTouch = performance.now(); };
+  const onMove = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const R = Math.max(80, Math.min(GW, GH - 60) * 0.46), k = 57.3 / R; // derajat per piksel ≈ ikut jari
+    dLam = drag.l - (e.clientX - drag.x) * k;
+    dPhi = Math.max(-75, Math.min(75, drag.p + (e.clientY - drag.y) * k - 0)) ;
+    lastTouch = performance.now();
+  };
+  const onUp = (e) => { if (drag && e.pointerId === drag.id) { drag = null; gc.classList.remove("grab"); lastTouch = performance.now(); } };
+  const onDbl = () => { dLam = 0; dPhi = 0; };
+  gc.addEventListener("pointerdown", onDown); gc.addEventListener("pointermove", onMove);
+  gc.addEventListener("pointerup", onUp); gc.addEventListener("pointercancel", onUp); gc.addEventListener("dblclick", onDbl);
   const proj = (lo, la, R, cx, cy) => { const l = (lo - lam0) * R2D, p = la * R2D, p0 = phi0 * R2D, cc = Math.sin(p0) * Math.sin(p) + Math.cos(p0) * Math.cos(p) * Math.cos(l); return [cx + R * Math.cos(p) * Math.sin(l), cy - R * (Math.cos(p0) * Math.sin(p) - Math.sin(p0) * Math.cos(p) * Math.cos(l)), cc]; };
   function drawGlobe(ts) {
     if (!alive) return;
     if (GW) {
-      const t = ts / 1000; lam0 = reduce ? 118 : 118 + 20 * Math.sin(t / 16);
+      const t = ts / 1000;
+      if (!drag && ts - lastTouch > 30000) { dLam *= 0.96; dPhi *= 0.96; if (Math.abs(dLam) < 0.05) dLam = 0; if (Math.abs(dPhi) < 0.05) dPhi = 0; }
+      const sway = reduce || drag || ts - lastTouch < 30000 ? 0 : 20 * Math.sin(Math.min(t, (ts - lastTouch - 30000) / 1000) / 16);
+      lam0 = 118 + dLam + sway; phi0 = Math.max(-80, Math.min(80, -3 + dPhi));
       const R = Math.min(GW, GH - 60) * 0.46, cx = GW / 2, cy = (GH - 50) / 2 + 4;
       gx.setTransform(DPR, 0, 0, DPR, 0, 0); gx.clearRect(0, 0, GW, GH);
       let g = gx.createRadialGradient(cx, cy, R * 0.85, cx, cy, R * 1.22); g.addColorStop(0, "rgba(80,140,255,.18)"); g.addColorStop(1, "rgba(80,140,255,0)"); gx.fillStyle = g; gx.beginPath(); gx.arc(cx, cy, R * 1.22, 0, 7); gx.fill();
