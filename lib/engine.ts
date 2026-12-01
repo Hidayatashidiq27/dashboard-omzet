@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Mesin dashboard: polling /api/snapshot, globe, grafik, feed, milestone. Dijalankan sekali di browser.
-const MILESTONES = [1e6, 2.5e6, 5e6, 7.5e6, 1e7, 1.25e7, 1.5e7, 2e7, 2.5e7, 3e7, 4e7, 5e7, 7.5e7, 1e8, 1.5e8, 2e8, 3e8, 5e8, 7.5e8, 1e9];
+const DEFAULT_MS = { mode: "step", step: 1e6 };
 const POLL_MS = 5000;
 const TZ = "Asia/Jakarta";
 
@@ -16,8 +16,22 @@ export function startDashboard(): () => void {
   const timers = [];
 
   const S = { rev: 0, shown: 0, paid: 0, created: 0, createdPaid: 0, pend: 0, today: new Array(96).fill(0), yday: new Array(96).fill(0),
-    feed: [], ms: -1, day: null, dayStart: Date.now(), seen: new Set(), first: true, sound: (() => { try { return localStorage.getItem("omzet_sound") !== "0"; } catch { return true; } })(), pings: [], marks: [] };
+    feed: [], ms: -1, day: null, dayStart: Date.now(), seen: new Set(), first: true, msCfg: DEFAULT_MS, lastMs: 0, sound: (() => { try { return localStorage.getItem("omzet_sound") !== "0"; } catch { return true; } })(), pings: [], marks: [] };
   const minuteNow = () => Math.max(0, (Date.now() - S.dayStart) / 60000);
+
+  /* ---------- milestone: kelipatan atau daftar sendiri ---------- */
+  const msList = (cfg) => (cfg.mode === "list" ? [...(cfg.values || [])].map(Number).filter((x) => x > 0).sort((a, b) => a - b) : null);
+  function msBelow(rev, cfg = S.msCfg) {
+    const l = msList(cfg);
+    if (l) { let h = 0; for (const x of l) if (x <= rev) h = x; return h; }
+    const st = Number(cfg.step) || 1e6; return Math.floor(rev / st) * st;
+  }
+  function msAbove(rev, cfg = S.msCfg) {
+    const l = msList(cfg);
+    if (l) return l.find((x) => x > rev) ?? null;
+    const st = Number(cfg.step) || 1e6; return (Math.floor(rev / st) + 1) * st;
+  }
+  function msNext(rev, n, cfg) { const out = []; let r = rev; for (let i = 0; i < n; i++) { const x = msAbove(r, cfg); if (x == null) break; out.push(x); r = x; } return out; }
 
   /* ---------- angka ---------- */
   function stats() {
@@ -27,7 +41,7 @@ export function startDashboard(): () => void {
     $("sCr").textContent = (S.created ? Math.round((S.createdPaid / S.created) * 100) : 0) + "%";
     $("pendTxt").innerHTML = "<b>" + fmt(S.pend) + " order</b> sudah dibuat tapi belum dibayar";
     $("feedCount").textContent = fmt(S.paid) + " hari ini";
-    const nx = MILESTONES[S.ms + 1], pv = S.ms >= 0 ? MILESTONES[S.ms] : 0;
+    const nx = msAbove(S.rev), pv = msBelow(S.rev);
     if (nx) {
       $("goalTxt").innerHTML = "Milestone berikutnya <b>Rp" + fmt(nx) + "</b> · kurang " + esc(rpk(nx - S.rev));
       $("goalBar").style.width = Math.min(100, ((S.rev - pv) / (nx - pv)) * 100) + "%";
@@ -197,9 +211,8 @@ export function startDashboard(): () => void {
     fanfare(); clearTimeout(msTimer); msTimer = setTimeout(() => $("ms").classList.remove("on"), 8000);
   }
   function checkMs(silent) {
-    let hit = -1;
-    while (MILESTONES[S.ms + 1] && S.rev >= MILESTONES[S.ms + 1]) { S.ms++; hit = S.ms; }
-    if (hit >= 0 && !silent) celebrate(MILESTONES[hit]);
+    const h = msBelow(S.rev);
+    if (h > S.lastMs) { S.lastMs = h; if (!silent) celebrate(h); }
   }
 
   /* ---------- data dari server ---------- */
@@ -211,10 +224,14 @@ export function startDashboard(): () => void {
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
       const day = String(d.day_start);
-      if (S.day !== day) { S.day = day; S.ms = -1; S.seen = new Set(); S.first = true; }
+      if (S.day !== day) { S.day = day; S.lastMs = 0; S.seen = new Set(); S.first = true; }
       S.dayStart = new Date(d.day_start).getTime();
       S.rev = Number(d.revenue) || 0; S.paid = d.paid; S.created = d.created; S.createdPaid = d.created_paid; S.pend = d.pending;
       S.today = d.today_bins || S.today; S.yday = d.yday_bins || S.yday;
+      if (d.milestones && JSON.stringify(d.milestones) !== JSON.stringify(S.msCfg)) {
+        // pengaturan berubah (dari layar lain): jangan rayakan milestone yang sudah lewat
+        S.msCfg = d.milestones; S.lastMs = Math.max(S.lastMs, msBelow(S.rev)); if (S.first) S.lastMs = 0;
+      }
       const feed = d.feed || [];
       if (S.first) {
         feed.forEach((o) => S.seen.add(o.id)); renderFeed(feed);
@@ -241,8 +258,71 @@ export function startDashboard(): () => void {
     if (alive) timers.push(setTimeout(poll, POLL_MS));
   }
 
+  /* ---------- dialog atur milestone ---------- */
+  const parseRp = (txt) => {
+    let t = String(txt || "").toLowerCase().replace(/rp|\s/g, "");
+    if (!t) return NaN;
+    const unit = /(jt|juta)$/.test(t) ? 1e6 : /(rb|ribu|k)$/.test(t) ? 1e3 : 1;
+    t = t.replace(/(jt|juta|rb|ribu|k)$/, "");
+    if (unit > 1) return Math.round(parseFloat(t.replace(/\./g, "").replace(",", ".")) * unit);
+    return Number(t.replace(/[.,]/g, ""));
+  };
+  const dlg = $("setDlg"), form = $("setForm"), stepIn = $("stepIn"), listIn = $("listIn");
+  const PRESETS = [5e5, 1e6, 2e6, 2.5e6, 5e6, 1e7];
+  const shortRp = (n) => (n >= 1e6 ? (n / 1e6).toLocaleString("id-ID", { maximumFractionDigits: 2 }) + "jt" : n >= 1e3 ? (n / 1e3).toLocaleString("id-ID", { maximumFractionDigits: 1 }) + "rb" : String(n));
+  $("stepChips").innerHTML = PRESETS.map((v) => `<button type="button" data-v="${v}">Rp${shortRp(v)}</button>`).join("");
+  const mode = () => form.querySelector("input[name=mode]:checked").value;
+  function readCfg() {
+    if (mode() === "step") return { mode: "step", step: parseRp(stepIn.value) };
+    const values = (listIn.value.match(/\d+(?:[.,]\d+)*\s*(?:jt|juta|rb|ribu|k)?/gi) || []).map(parseRp).filter((x) => x > 0);
+    return { mode: "list", values };
+  }
+  function validCfg(c) {
+    if (c.mode === "step") return c.step >= 10000 && c.step <= 1e9 ? "" : "Kelipatan minimal Rp10.000.";
+    return c.values.length ? "" : "Isi minimal satu angka.";
+  }
+  function refreshDlg() {
+    const m = mode();
+    stepIn.disabled = m !== "step"; listIn.disabled = m !== "list";
+    $("stepChips").querySelectorAll("button").forEach((b) => { b.disabled = m !== "step"; b.classList.toggle("on", m === "step" && Number(b.dataset.v) === parseRp(stepIn.value)); });
+    const c = readCfg(), err = validCfg(c);
+    $("setErr").textContent = ""; $("setSave").disabled = !!err;
+    if (err) { $("setPreview").textContent = err; return; }
+    const got = msBelow(S.rev, c), nx = msNext(S.rev, 3, c);
+    $("setPreview").innerHTML = `Omzet hari ini ${esc(rp(S.rev))}` + (got ? ` · sudah lewat <b>${esc(rp(got))}</b>` : "") +
+      (nx.length ? `<br>Berikutnya: <b>${nx.map((x) => esc(rp(x))).join("</b>, <b>")}</b>${c.mode === "step" ? ", dst." : ""}` : "<br>Semua milestone di daftar sudah tercapai.");
+  }
+  const rp = (n) => "Rp" + fmt(n);
+  function openDlg() {
+    const c = S.msCfg;
+    form.querySelector(`input[name=mode][value=${c.mode === "list" ? "list" : "step"}]`).checked = true;
+    stepIn.value = c.mode === "step" ? fmt(c.step) : fmt(1e6);
+    listIn.value = c.mode === "list" ? (c.values || []).map((v) => shortRp(Number(v))).join(", ") : "";
+    dlg.hidden = false; refreshDlg(); (c.mode === "list" ? listIn : stepIn).focus();
+  }
+  const closeDlg = () => { dlg.hidden = true; };
+  const onChip = (e) => { const b = e.target.closest("button[data-v]"); if (!b) return; stepIn.value = fmt(Number(b.dataset.v)); refreshDlg(); };
+  const onKey = (e) => { if (e.key === "Escape" && !dlg.hidden) closeDlg(); };
+  const onBackdrop = (e) => { if (e.target === dlg) closeDlg(); };
+  async function onSubmit(e) {
+    e.preventDefault();
+    const c = readCfg(), err = validCfg(c);
+    if (err) { $("setErr").textContent = err; return; }
+    $("setSave").disabled = true; $("setSave").textContent = "Menyimpan…";
+    try {
+      const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ milestones: c }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
+      S.msCfg = d.milestones; S.lastMs = msBelow(S.rev); stats(); closeDlg();
+    } catch (er) { $("setErr").textContent = "Gagal menyimpan: " + (er?.message || er); }
+    finally { $("setSave").disabled = false; $("setSave").textContent = "Simpan"; }
+  }
+  form.addEventListener("input", refreshDlg); form.addEventListener("change", refreshDlg); form.addEventListener("submit", onSubmit);
+  $("stepChips").addEventListener("click", onChip); $("setCancel").addEventListener("click", closeDlg);
+  dlg.addEventListener("click", onBackdrop); addEventListener("keydown", onKey); $("bSet").addEventListener("click", openDlg);
+
   /* ---------- tombol ---------- */
-  const onMs = () => celebrate(MILESTONES[S.ms + 1] || MILESTONES[S.ms], false);
+  const onMs = () => celebrate(msAbove(S.rev) ?? msBelow(S.rev), false);
   const onClose = () => $("ms").classList.remove("on");
   const onSound = (e) => { unlock(); S.sound = !S.sound; e.currentTarget.textContent = "Suara: " + (S.sound ? "nyala" : "mati"); try { localStorage.setItem("omzet_sound", S.sound ? "1" : "0"); } catch {} if (S.sound) setTimeout(ding, 150); else showUnlock(false); };
   const onFull = () => { const d = document; (d.fullscreenElement ? d.exitFullscreen() : d.documentElement.requestFullscreen?.())?.catch?.(() => {}); };
@@ -258,6 +338,7 @@ export function startDashboard(): () => void {
     $("bMs")?.removeEventListener("click", onMs); $("ms")?.removeEventListener("click", onClose);
     $("bSound")?.removeEventListener("click", onSound);
     ["pointerdown", "keydown", "touchstart"].forEach((ev) => removeEventListener(ev, firstGesture));
+    removeEventListener("keydown", onKey);
     try { AC?.close(); } catch {} $("bFull")?.removeEventListener("click", onFull);
   };
 }

@@ -45,6 +45,7 @@ export default function Dashboard() {
           </section>
         </main>
         <div className="controls">
+          <button id="bSet">Atur milestone</button>
           <button id="bMs">Uji pop-up milestone</button>
           <button id="bSound">Suara: nyala</button>
           <button id="bFull">Layar penuh</button>
@@ -53,6 +54,24 @@ export default function Dashboard() {
       </div>
       <div id="ms" role="dialog" aria-live="assertive"><div className="mscard" id="msCard"></div></div>
       <canvas id="confetti"></canvas>
+      <div id="setDlg" className="dlg" hidden role="dialog" aria-labelledby="setTitle">
+        <form id="setForm" className="dlgcard">
+          <h2 id="setTitle">Atur milestone</h2>
+          <p className="hint">Pop-up meriah muncul setiap omzet hari ini menembus angka ini. Tersimpan untuk semua layar.</p>
+          <label className="opt"><input type="radio" name="mode" value="step" defaultChecked /> <span>Kelipatan</span></label>
+          <div className="row" id="stepRow">
+            <span className="pre">Rp</span>
+            <input id="stepIn" inputMode="numeric" autoComplete="off" placeholder="1.000.000" aria-label="Kelipatan milestone" />
+          </div>
+          <div className="chips" id="stepChips"></div>
+          <label className="opt"><input type="radio" name="mode" value="list" /> <span>Daftar sendiri</span></label>
+          <textarea id="listIn" rows={3} placeholder="3jt, 5jt, 7,5jt, 10jt, 15jt" aria-label="Daftar milestone"></textarea>
+          <p className="hint">Tulis angka dipisah koma. Boleh pakai rb / jt, misalnya 500rb, 2,5jt, 10jt.</p>
+          <div className="preview" id="setPreview"></div>
+          <div className="err" id="setErr"></div>
+          <div className="actions"><button type="button" id="setCancel">Batal</button><button type="submit" className="primary" id="setSave">Simpan</button></div>
+        </form>
+      </div>
       <button id="unlock" className="unlock" hidden>Klik di mana saja untuk menyalakan suara kaching</button>
     </>
   );

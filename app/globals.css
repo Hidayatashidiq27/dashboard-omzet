@@ -88,3 +88,22 @@ textarea{width:100%;min-height:170px;font:13px/1.45 ui-monospace,Menlo,monospace
 .login .err{color:var(--warn);font-size:14px}
 .unlock{position:fixed;right:20px;bottom:20px;z-index:30;background:linear-gradient(135deg,var(--gold),var(--gold2));color:#1a1200;border:0;font-weight:700;border-radius:12px;padding:0 18px;box-shadow:0 10px 30px rgba(0,0,0,.5);animation:pulseb 1.6s infinite}
 @keyframes pulseb{50%{transform:scale(1.04)}}
+.dlg{position:fixed;inset:0;z-index:40;display:grid;place-items:center;background:rgba(3,5,10,.72);padding:16px}
+.dlg[hidden]{display:none}
+.dlgcard{width:min(480px,100%);max-height:calc(100vh - 32px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px;display:grid;gap:10px}
+.dlgcard h2{margin:0;font-size:22px}
+.dlgcard .hint{margin:0;color:var(--mute);font-size:13px}
+.dlgcard .opt{display:flex;align-items:center;gap:10px;font-weight:600;min-height:44px;cursor:pointer}
+.dlgcard .opt input{width:18px;height:18px;accent-color:var(--gold)}
+.dlgcard .row{display:flex;align-items:center;gap:8px}
+.dlgcard .pre{color:var(--mute)}
+.dlgcard input[inputmode],.dlgcard textarea{font:inherit;font-size:16px;color:var(--ink);background:#0a0f1b;border:1px solid var(--line);border-radius:10px;min-height:44px;padding:8px 12px;width:100%}
+.dlgcard textarea{resize:vertical}
+.dlgcard .chips{display:flex;flex-wrap:wrap;gap:6px}
+.dlgcard .chips button{min-height:36px;padding:0 12px;font-size:13px;border-radius:99px}
+.dlgcard .chips button.on{border-color:var(--gold);color:var(--gold)}
+.dlgcard .preview{background:#0a0f1b;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:14px;color:#d7dcea}
+.dlgcard .preview b{color:var(--gold)}
+.dlgcard .err{color:var(--warn);font-size:14px;min-height:0}
+.dlgcard .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.dlgcard [disabled]{opacity:.45}
