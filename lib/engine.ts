@@ -1,0 +1,234 @@
+// @ts-nocheck
+// Mesin dashboard: polling /api/snapshot, globe, grafik, feed, milestone. Dijalankan sekali di browser.
+const MILESTONES = [1e6, 2.5e6, 5e6, 7.5e6, 1e7, 1.25e7, 1.5e7, 2e7, 2.5e7, 3e7, 4e7, 5e7, 7.5e7, 1e8, 1.5e8, 2e8, 3e8, 5e8, 7.5e8, 1e9];
+const POLL_MS = 5000;
+const TZ = "Asia/Jakarta";
+
+export function startDashboard(): () => void {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmt = (n) => Math.round(n).toLocaleString("id-ID");
+  const rpk = (n) => (n >= 1e6 ? "Rp" + (n / 1e6).toFixed(n >= 1e7 ? 1 : 2).replace(".", ",") + "jt" : "Rp" + Math.round(n / 1e3) + "rb");
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let alive = true;
+  const timers = [];
+
+  const S = { rev: 0, shown: 0, paid: 0, created: 0, createdPaid: 0, pend: 0, today: new Array(96).fill(0), yday: new Array(96).fill(0),
+    feed: [], ms: -1, day: null, dayStart: Date.now(), seen: new Set(), first: true, sound: false, pings: [], marks: [] };
+  const minuteNow = () => Math.max(0, (Date.now() - S.dayStart) / 60000);
+
+  /* ---------- angka ---------- */
+  function stats() {
+    $("sPaid").textContent = fmt(S.paid);
+    $("sAov").textContent = rpk(S.paid ? S.rev / S.paid : 0);
+    $("sPend").textContent = fmt(S.pend);
+    $("sCr").textContent = (S.created ? Math.round((S.createdPaid / S.created) * 100) : 0) + "%";
+    $("pendTxt").innerHTML = "<b>" + fmt(S.pend) + " order</b> sudah dibuat tapi belum dibayar";
+    $("feedCount").textContent = fmt(S.paid) + " hari ini";
+    const nx = MILESTONES[S.ms + 1], pv = S.ms >= 0 ? MILESTONES[S.ms] : 0;
+    if (nx) {
+      $("goalTxt").innerHTML = "Milestone berikutnya <b>Rp" + fmt(nx) + "</b> · kurang " + esc(rpk(nx - S.rev));
+      $("goalBar").style.width = Math.min(100, ((S.rev - pv) / (nx - pv)) * 100) + "%";
+    }
+  }
+  function tick() {
+    if (!alive) return;
+    S.shown += (S.rev - S.shown) * 0.08;
+    if (Math.abs(S.rev - S.shown) < 1) S.shown = S.rev;
+    $("rev").innerHTML = "<small>Rp</small>" + fmt(S.shown);
+    requestAnimationFrame(tick);
+  }
+  const clock = () => { $("clock").textContent = new Date().toLocaleTimeString("id-ID", { timeZone: TZ }); };
+  timers.push(setInterval(clock, 1000)); clock();
+
+  /* ---------- feed (identitas & lokasi pembeli sengaja disamarkan) ---------- */
+  const filler = (n) => Array.from({ length: n }, () => pick("abcdeghiklmnoprstuw")).join("");
+  const ago = (iso) => {
+    const x = (Date.now() - new Date(iso).getTime()) / 60000;
+    return x < 1 ? "baru saja" : x < 60 ? Math.floor(x) + " mnt lalu" : new Date(iso).toLocaleTimeString("id-ID", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
+  };
+  const liHTML = (o, isNew) => `<li${isNew ? ' class="new"' : ""}><span class="src" title="Scalev"><img src="/scalev.png" alt="Scalev"></span><div><b><span class="blur" aria-hidden="true">${filler(7 + Math.floor(Math.random() * 6))} · ${filler(5 + Math.floor(Math.random() * 5))}</span></b><span><span class="blur" aria-hidden="true">${filler(12 + Math.floor(Math.random() * 10))} · ${filler(4 + Math.floor(Math.random() * 4))}</span></span></div><em>+${esc(rpk(Number(o.amount) || 0))}<small data-t="${esc(o.paid_at)}">${esc(ago(o.paid_at))}</small></em></li>`;
+  function renderFeed(list) {
+    const ul = $("list");
+    ul.innerHTML = list.length ? list.map((o) => liHTML(o, false)).join("") : '<div class="empty">Belum ada order dibayar hari ini. Order baru akan muncul di sini otomatis.</div>';
+  }
+  function prependFeed(o) {
+    const ul = $("list");
+    ul.querySelector(".empty")?.remove();
+    ul.insertAdjacentHTML("afterbegin", liHTML(o, true));
+    while (ul.children.length > 14) ul.lastElementChild.remove();
+  }
+  timers.push(setInterval(() => { document.querySelectorAll("small[data-t]").forEach((s) => (s.textContent = ago(s.dataset.t))); chart(); }, 15000));
+
+  /* ---------- grafik ---------- */
+  const svg = $("chart");
+  function chart() {
+    const W = svg.clientWidth, H = svg.clientHeight;
+    if (!W || !H) return;
+    const pad = { l: W < 520 ? 8 : 52, r: 10, t: 10, b: W < 520 ? 8 : 24 }, iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
+    const cum = (a) => { let s = 0; return a.map((v) => (s += Number(v) || 0)); };
+    const tc = cum(S.today), yc = cum(S.yday), now = Math.min(95, Math.floor(minuteNow() / 15));
+    const max = Math.max(yc[95], S.rev, 1e5) * 1.1, X = (i) => pad.l + ((i + 1) / 96) * iw, Y = (v) => pad.t + ih - (v / max) * ih;
+    const yp = yc.map((v, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join("");
+    const tp = tc.slice(0, now + 1).map((v, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(i === now ? S.rev : v).toFixed(1)}`).join("");
+    let g = "";
+    if (W >= 520) {
+      for (const f of [0.33, 0.66, 1]) { const v = (max / 1.1) * f; g += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="#1b2236"/><text x="${pad.l - 8}" y="${Y(v) + 4}" fill="#8a93ab" font-size="12" text-anchor="end">${rpk(v)}</text>`; }
+      for (const h of [0, 6, 12, 18, 24]) g += `<text x="${pad.l + (h / 24) * iw}" y="${H - 4}" fill="#8a93ab" font-size="12" text-anchor="${h ? (h === 24 ? "end" : "middle") : "start"}">${String(h).padStart(2, "0")}:00</text>`;
+    }
+    svg.innerHTML = `<defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc24b" stop-opacity=".38"/><stop offset="1" stop-color="#ffc24b" stop-opacity="0"/></linearGradient></defs>${g}
+    <path d="${yp}" fill="none" stroke="#56607a" stroke-width="2" stroke-dasharray="5 5"/>
+    <path d="${tp}L${X(now)},${Y(0)}L${X(0)},${Y(0)}Z" fill="url(#ga)"/><path d="${tp}" fill="none" stroke="#ffc24b" stroke-width="2.5"/>
+    <circle cx="${X(now)}" cy="${Y(S.rev)}" r="5" fill="#ffc24b"><animate attributeName="r" values="4;8;4" dur="1.6s" repeatCount="indefinite"/></circle>`;
+  }
+  const roC = new ResizeObserver(chart); roC.observe(svg);
+
+  /* ---------- globe ---------- */
+  const POLYS = [[1, [[95.3, 5.6], [97.5, 5.2], [100.4, 2.2], [103.8, -1], [106, -3.2], [105.8, -5.9], [104.5, -5.9], [102.3, -4], [100.3, -1], [98.7, 1.7], [96, 3.7]]],
+    [1, [[105.2, -6.8], [106, -5.9], [108.3, -6.2], [110.4, -6.9], [112.6, -6.9], [114.4, -7.7], [114.6, -8.7], [112, -8.4], [109, -7.8], [106.4, -7.4]]],
+    [1, [[114.5, -8.1], [119, -8.3], [122.9, -8.2], [125.1, -8.4], [127.2, -8.3], [125, -9.4], [123.5, -10.4], [121, -9], [118, -9], [115.2, -8.9]]],
+    [1, [[109, 1.5], [109.6, -0.9], [110.2, -2.9], [111.8, -3.5], [114.5, -4], [116, -3.3], [116.6, -1], [117.6, 0.8], [118.9, 1], [117.8, 4.2], [119.2, 5.3], [117, 7], [115.5, 5.3], [113.9, 4.5], [111.4, 2.6], [110, 1.8]]],
+    [1, [[119.4, -5.6], [120.5, -5.6], [120.4, -3], [121.3, -4.8], [122.8, -4.6], [121.7, -1.9], [123.3, -0.9], [121, -1.1], [121.6, 0.5], [124.3, 0.4], [125.2, 1.6], [124, 0.9], [120.6, 0.8], [120, -0.4], [119.4, -2], [118.8, -3]]],
+    [1, [[131, -1.4], [133, -0.7], [135, -3.3], [137.8, -1.5], [141, -2.6], [141, -9.1], [138.5, -8.4], [137.6, -5.3], [134.2, -4], [132.3, -2.9]]],
+    [1, [[127.5, 1.9], [128.6, 1.5], [128, -0.6], [127.3, -0.2]]], [1, [[128, -3], [130.8, -3.3], [130.5, -3.8], [128.2, -3.6]]],
+    [0, [[141, -2.6], [145.7, -5], [147.5, -6.2], [150.2, -10.5], [147, -10.1], [143.2, -9], [141, -9.1]]],
+    [0, [[100.2, 6.4], [103.4, 4.4], [104.2, 1.4], [103.4, 1.3], [101.3, 2.8], [100.3, 5], [98.5, 8], [98.2, 10.5], [98.8, 16.5], [97, 18], [94.5, 16.5], [94, 19.5], [92, 21.5], [96, 28], [105, 23], [108, 21.5], [106.5, 18.5], [109.4, 12.5], [109, 11.3], [106.5, 9.4], [104.8, 8.6], [105, 10.4], [102, 12.5], [100, 13.4], [99.2, 10], [100.2, 8.4]]],
+    [0, [[92, 21.5], [96, 28], [105, 23], [108, 21.5], [110, 21], [113, 22.3], [117, 23.5], [120, 26.8], [122, 30], [121, 32], [120, 35], [100, 40], [80, 40], [80, 22]]],
+    [0, [[68, 23], [72, 21], [73, 16], [77, 8], [80, 13], [80.3, 16], [87, 21.5], [92, 21.5], [92, 26], [80, 30], [70, 30]]],
+    [0, [[120, 18.5], [122.3, 18.5], [122, 16], [124, 13], [120.6, 13.8], [119.8, 16.2]]], [0, [[122, 7], [126.6, 7.5], [126.2, 9.3], [125.3, 9.8], [123.7, 8.6], [122, 8]]], [0, [[122, 10.5], [125.5, 11.5], [124.5, 9.8], [122.5, 9.4]]],
+    [0, [[120.2, 22.6], [121, 25.2], [121.9, 24.8], [120.8, 21.9]]],
+    [0, [[113.5, -22], [114.2, -26.5], [115, -34], [118, -35], [123.5, -33.9], [129, -31.6], [131.5, -31.5], [135.5, -34.8], [138, -35.6], [140.5, -38], [146, -39], [150, -37.5], [153.5, -28], [153, -25], [149, -21], [145.3, -14.9], [142.5, -10.7], [141.5, -16.5], [139.5, -17.4], [136.8, -15.9], [135.5, -14.5], [136.9, -12.3], [132.5, -11.6], [130, -13], [126, -14], [122.2, -17], [121, -19.5], [117, -20.6]]]];
+  const inPoly = (x, y, p) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) { const [xi, yi] = p[i], [xj, yj] = p[j]; if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
+  const LAND = [];
+  for (let la = -44; la <= 42; la += 1.15) for (let lo = 62; lo <= 158; lo += 1.15 / Math.max(0.35, Math.cos((la * Math.PI) / 180))) { for (const [ind, p] of POLYS) if (inPoly(lo, la, p)) { LAND.push([lo, la, ind]); break; } }
+  const GRID = [];
+  for (let la = -80; la <= 80; la += 10) for (let lo = -180; lo < 180; lo += 4) GRID.push([lo, la]);
+  for (let lo = -180; lo < 180; lo += 15) for (let la = -80; la <= 80; la += 3) GRID.push([lo, la]);
+  const gc = $("globe"), gx = gc.getContext("2d");
+  let GW = 0, GH = 0, DPR = 1;
+  const sizeG = () => { DPR = Math.min(2, devicePixelRatio || 1); GW = gc.clientWidth; GH = gc.clientHeight; gc.width = GW * DPR; gc.height = GH * DPR; };
+  const roG = new ResizeObserver(sizeG); roG.observe(gc);
+  const R2D = Math.PI / 180;
+  let lam0 = 118; const phi0 = -3;
+  const proj = (lo, la, R, cx, cy) => { const l = (lo - lam0) * R2D, p = la * R2D, p0 = phi0 * R2D, cc = Math.sin(p0) * Math.sin(p) + Math.cos(p0) * Math.cos(p) * Math.cos(l); return [cx + R * Math.cos(p) * Math.sin(l), cy - R * (Math.cos(p0) * Math.sin(p) - Math.sin(p0) * Math.cos(p) * Math.cos(l)), cc]; };
+  function drawGlobe(ts) {
+    if (!alive) return;
+    if (GW) {
+      const t = ts / 1000; lam0 = reduce ? 118 : 118 + 20 * Math.sin(t / 16);
+      const R = Math.min(GW, GH - 60) * 0.46, cx = GW / 2, cy = (GH - 50) / 2 + 4;
+      gx.setTransform(DPR, 0, 0, DPR, 0, 0); gx.clearRect(0, 0, GW, GH);
+      let g = gx.createRadialGradient(cx, cy, R * 0.85, cx, cy, R * 1.22); g.addColorStop(0, "rgba(80,140,255,.18)"); g.addColorStop(1, "rgba(80,140,255,0)"); gx.fillStyle = g; gx.beginPath(); gx.arc(cx, cy, R * 1.22, 0, 7); gx.fill();
+      g = gx.createRadialGradient(cx - R * 0.35, cy - R * 0.4, R * 0.1, cx, cy, R); g.addColorStop(0, "#13213f"); g.addColorStop(1, "#070c19"); gx.fillStyle = g; gx.beginPath(); gx.arc(cx, cy, R, 0, 7); gx.fill();
+      gx.fillStyle = "rgba(120,150,210,.16)";
+      for (const [lo, la] of GRID) { const [x, y, c] = proj(lo, la, R, cx, cy); if (c > 0) gx.fillRect(x - 0.6, y - 0.6, 1.2, 1.2); }
+      const ds = Math.max(1.3, R / 150);
+      for (const [lo, la, ind] of LAND) { const [x, y, c] = proj(lo, la, R, cx, cy); if (c <= 0) continue; const a = 0.25 + 0.75 * c; gx.fillStyle = ind ? `rgba(255,200,110,${a})` : `rgba(110,140,200,${a * 0.6})`; gx.beginPath(); gx.arc(x, y, ds, 0, 7); gx.fill(); }
+      for (const m of S.marks) { const [x, y, c] = proj(m.lng, m.lat, R, cx, cy); if (c <= 0) continue; const age = (ts - m.t0) / 60000; if (age > 1) continue; gx.fillStyle = `rgba(61,220,151,${0.85 - 0.6 * age})`; gx.beginPath(); gx.arc(x, y, ds * 1.6, 0, 7); gx.fill(); }
+      S.marks = S.marks.filter((m) => ts - m.t0 < 60000);
+      const fs = Math.max(13, R / 16);
+      for (const p of S.pings) {
+        const [x, y, c] = proj(p.lng, p.lat, R, cx, cy); const a = (ts - p.t0) / 1000; if (c <= 0 || a > 3) continue;
+        for (const k of [0, 0.5]) { const q = a - k; if (q < 0 || q > 1.6) continue; gx.strokeStyle = `rgba(61,220,151,${1 - q / 1.6})`; gx.lineWidth = 2; gx.beginPath(); gx.arc(x, y, 4 + q * R * 0.12, 0, 7); gx.stroke(); }
+        const bh = Math.min(1, a * 3) * R * 0.18; gx.strokeStyle = `rgba(255,210,120,${Math.max(0, 1 - a / 3)})`; gx.lineWidth = 2; gx.beginPath(); gx.moveTo(x, y); gx.lineTo(x, y - bh); gx.stroke();
+        gx.globalAlpha = Math.max(0, 1 - Math.max(0, a - 1.6) / 1.4); gx.font = `700 ${fs}px "Inter Tight",sans-serif`; gx.textAlign = "center";
+        const txt = "+" + rpk(p.amount), ty = y - bh - 8 - a * 8, tw = gx.measureText(txt).width + 16;
+        gx.fillStyle = "rgba(8,24,18,.85)"; gx.beginPath(); gx.roundRect(x - tw / 2, ty - fs - 4, tw, fs + 10, 8); gx.fill();
+        gx.fillStyle = "#3ddc97"; gx.fillText(txt, x, ty); gx.globalAlpha = 1;
+      }
+      S.pings = S.pings.filter((p) => ts - p.t0 < 3200);
+    }
+    requestAnimationFrame(drawGlobe);
+  }
+
+  /* ---------- suara ---------- */
+  let AC = null;
+  const tone = (f, at, d, v = 0.18, type = "triangle") => { if (!S.sound || !AC) return; const o = AC.createOscillator(), g = AC.createGain(); o.type = type; o.frequency.value = f; g.gain.setValueAtTime(0, AC.currentTime + at); g.gain.linearRampToValueAtTime(v, AC.currentTime + at + 0.02); g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + at + d); o.connect(g).connect(AC.destination); o.start(AC.currentTime + at); o.stop(AC.currentTime + at + d + 0.05); };
+  const ding = () => { tone(1318, 0, 0.25, 0.12); tone(1760, 0.08, 0.35, 0.1); };
+  const fanfare = () => { [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, i * 0.12, 0.5, 0.2)); tone(262, 0, 1.4, 0.12, "sawtooth"); };
+
+  /* ---------- milestone ---------- */
+  const cf = $("confetti"), cx2 = cf.getContext("2d");
+  let parts = [], cfOn = false;
+  function burst() {
+    cf.width = innerWidth * DPR; cf.height = innerHeight * DPR;
+    const cols = ["#ffc24b", "#ff8a2a", "#3ddc97", "#ffffff", "#6aa8ff", "#ff5c8a"];
+    for (let k = 0; k < 3; k++) for (let i = 0; i < 110; i++) { const ox = [0.15, 0.5, 0.85][k] * innerWidth; parts.push({ x: ox, y: innerHeight * 0.75, vx: rnd(-7, 7), vy: rnd(-17, -8), r: rnd(0, 6), vr: rnd(-0.3, 0.3), w: rnd(6, 11), h: rnd(3, 6), c: pick(cols), life: 0 }); }
+    if (!cfOn) { cfOn = true; requestAnimationFrame(conf); }
+  }
+  function conf() {
+    cx2.setTransform(1, 0, 0, 1, 0, 0); cx2.clearRect(0, 0, cf.width, cf.height); cx2.setTransform(DPR, 0, 0, DPR, 0, 0);
+    for (const p of parts) { p.vy += 0.32; p.vx *= 0.99; p.x += p.vx; p.y += p.vy; p.r += p.vr; p.life++; cx2.save(); cx2.translate(p.x, p.y); cx2.rotate(p.r); cx2.fillStyle = p.c; cx2.fillRect(-p.w / 2, -p.h / 2, p.w, Math.abs(Math.cos(p.life / 6)) * p.h + 1); cx2.restore(); }
+    parts = parts.filter((p) => p.y < innerHeight + 40);
+    if (parts.length && alive) requestAnimationFrame(conf); else { cfOn = false; cx2.setTransform(1, 0, 0, 1, 0, 0); cx2.clearRect(0, 0, cf.width, cf.height); }
+  }
+  let msTimer;
+  function celebrate(v, real = true) {
+    $("msCard").innerHTML = `<p>${real ? "Milestone tercapai" : "Pratinjau milestone"}</p><h1>Rp${esc(fmt(v))}</h1><span>${real ? "Order dibayar ke-" + esc(fmt(S.paid)) + " · pukul " + esc(new Date().toLocaleTimeString("id-ID", { timeZone: TZ, hour: "2-digit", minute: "2-digit" })) : "Begini tampilannya saat omzet menembus target"}</span>`;
+    $("ms").classList.add("on");
+    if (!reduce) { burst(); timers.push(setTimeout(burst, 700)); timers.push(setTimeout(burst, 1500)); }
+    fanfare(); clearTimeout(msTimer); msTimer = setTimeout(() => $("ms").classList.remove("on"), 8000);
+  }
+  function checkMs(silent) {
+    let hit = -1;
+    while (MILESTONES[S.ms + 1] && S.rev >= MILESTONES[S.ms + 1]) { S.ms++; hit = S.ms; }
+    if (hit >= 0 && !silent) celebrate(MILESTONES[hit]);
+  }
+
+  /* ---------- data dari server ---------- */
+  async function poll() {
+    if (!alive) return;
+    try {
+      const r = await fetch("/api/snapshot", { cache: "no-store" });
+      if (r.status === 401) { location.href = "/login"; return; }
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
+      const day = String(d.day_start);
+      if (S.day !== day) { S.day = day; S.ms = -1; S.seen = new Set(); S.first = true; }
+      S.dayStart = new Date(d.day_start).getTime();
+      S.rev = Number(d.revenue) || 0; S.paid = d.paid; S.created = d.created; S.createdPaid = d.created_paid; S.pend = d.pending;
+      S.today = d.today_bins || S.today; S.yday = d.yday_bins || S.yday;
+      const feed = d.feed || [];
+      if (S.first) {
+        feed.forEach((o) => S.seen.add(o.id)); renderFeed(feed);
+        S.shown = S.rev * 0.9; checkMs(true); S.first = false;
+      } else {
+        const fresh = feed.filter((o) => !S.seen.has(o.id)).reverse();
+        fresh.forEach((o, i) => {
+          S.seen.add(o.id);
+          timers.push(setTimeout(() => {
+            prependFeed(o);
+            if (o.lat != null && o.lng != null) { S.pings.push({ lat: o.lat, lng: o.lng, amount: Number(o.amount) || 0, t0: performance.now() }); S.marks.push({ lat: o.lat, lng: o.lng, t0: performance.now() }); }
+            ding();
+          }, i * 900));
+        });
+        checkMs(false);
+      }
+      stats(); chart();
+      $("status").className = "status"; $("status").textContent = "Diperbarui " + new Date().toLocaleTimeString("id-ID", { timeZone: TZ });
+      $("banner").hidden = true;
+    } catch (e) {
+      $("status").className = "status err"; $("status").textContent = "Gagal memuat data, mencoba lagi…";
+      $("banner").hidden = false; $("banner").textContent = "Data belum bisa dimuat: " + (e?.message || e);
+    }
+    if (alive) timers.push(setTimeout(poll, POLL_MS));
+  }
+
+  /* ---------- tombol ---------- */
+  const onMs = () => celebrate(MILESTONES[S.ms + 1] || MILESTONES[S.ms], false);
+  const onClose = () => $("ms").classList.remove("on");
+  const onSound = (e) => { try { AC = AC || new AudioContext(); AC.resume(); } catch {} S.sound = !S.sound; e.currentTarget.textContent = "Suara: " + (S.sound ? "nyala" : "mati"); try { localStorage.setItem("omzet_sound", S.sound ? "1" : "0"); } catch {} if (S.sound) ding(); };
+  const onFull = () => { const d = document; (d.fullscreenElement ? d.exitFullscreen() : d.documentElement.requestFullscreen?.())?.catch?.(() => {}); };
+  $("bMs").addEventListener("click", onMs); $("ms").addEventListener("click", onClose);
+  $("bSound").addEventListener("click", onSound); $("bFull").addEventListener("click", onFull);
+
+  stats(); poll();
+  requestAnimationFrame(tick); requestAnimationFrame(drawGlobe);
+
+  return () => {
+    alive = false; timers.forEach((t) => { clearTimeout(t); clearInterval(t); }); roC.disconnect(); roG.disconnect();
+    $("bMs")?.removeEventListener("click", onMs); $("ms")?.removeEventListener("click", onClose);
+    $("bSound")?.removeEventListener("click", onSound); $("bFull")?.removeEventListener("click", onFull);
+  };
+}
