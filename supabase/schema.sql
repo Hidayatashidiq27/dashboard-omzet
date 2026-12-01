@@ -57,7 +57,8 @@ as $$
     'paid',     (select count(*) from v, b where paid_at >= d0),
     'created',  (select count(*) from v, b where created_at >= d0),
     'created_paid', (select count(*) from v, b where created_at >= d0 and paid_at is not null),
-    'pending',  (select count(*) from v, b where created_at >= d0 and paid_at is null),
+    'pending',  (select count(*) from v, b where created_at >= d0 and paid_at is null
+                and coalesce(status, '') not in ('canceled', 'closed', 'rts', 'shipped_rts')),
     'today_bins', (
       select jsonb_agg(coalesce(s, 0) order by i) from bins
       left join (
