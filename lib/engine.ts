@@ -157,36 +157,60 @@ export function startDashboard(): () => void {
   }
 
   /* ---------- suara: kaching otomatis nyala, volume besar ---------- */
-  let AC = null, KA = null, master = null;
+  // iPhone/iPad: Web Audio dibisukan saklar "silent" kecuali audioSession = "playback" (Safari 17+).
+  const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch {}
+  const USE_TAG = IOS && !navigator.audioSession; // iOS lama: pakai <audio> yang tetap bunyi walau mode silent
+  let AC = null, KA = null, master = null, TAG = null, tagUnlocked = false;
   const ensureAC = () => {
-    if (AC) return AC;
+    if (AC || USE_TAG) return AC;
     try {
-      AC = new AudioContext();
+      AC = new (window.AudioContext || window.webkitAudioContext)();
       const comp = AC.createDynamicsCompressor(); comp.threshold.value = -6; comp.ratio.value = 4;
       master = AC.createGain(); master.gain.value = 2.2; // dorong volume di atas 100%, dijaga compressor agar tidak pecah
       master.connect(comp).connect(AC.destination);
-      fetch("/kaching.mp3").then((r) => r.arrayBuffer()).then((b) => AC.decodeAudioData(b)).then((buf) => { KA = buf; }).catch(() => {});
+      fetch("/kaching.mp3").then((r) => r.arrayBuffer()).then((b) => new Promise((ok, no) => AC.decodeAudioData(b, ok, no))).then((buf) => { KA = buf; }).catch(() => {});
     } catch {}
     return AC;
   };
-  const audioReady = () => AC && AC.state === "running";
+  const audioReady = () => (USE_TAG ? tagUnlocked : !!AC && AC.state === "running");
   const showUnlock = (on) => { const u = $("unlock"); if (u) u.hidden = !on; };
-  const unlock = () => { ensureAC(); AC?.resume().then(() => { if (audioReady()) showUnlock(false); }).catch(() => {}); };
+  const unlock = () => {
+    if (USE_TAG) {
+      if (tagUnlocked) return;
+      TAG = TAG || new Audio("/kaching.mp3"); TAG.preload = "auto"; TAG.muted = true;
+      TAG.play().then(() => { TAG.pause(); TAG.currentTime = 0; TAG.muted = false; tagUnlocked = true; showUnlock(false); }).catch(() => {});
+      return;
+    }
+    ensureAC(); if (!AC) return;
+    // iOS baru "membuka" audio kalau ada suara yang diputar di dalam sentuhan: putar 1 sampel hening
+    try { const b = AC.createBuffer(1, 1, 22050), src = AC.createBufferSource(); src.buffer = b; src.connect(AC.destination); src.start(0); } catch {}
+    AC.resume().then(() => { if (audioReady()) showUnlock(false); }).catch(() => {});
+  };
   const kaching = (at = 0) => {
     if (!S.sound) return;
-    ensureAC();
     if (!audioReady()) { showUnlock(true); return; }
+    if (USE_TAG) { timers.push(setTimeout(() => { TAG.currentTime = 0; TAG.play().catch(() => showUnlock(true)); }, at * 1000)); return; }
     if (KA) { const src = AC.createBufferSource(); src.buffer = KA; src.connect(master); src.start(AC.currentTime + at); }
-    else { const a = new Audio("/kaching.mp3"); a.volume = 1; setTimeout(() => a.play().catch(() => showUnlock(true)), at * 1000); }
+    else { const a = new Audio("/kaching.mp3"); timers.push(setTimeout(() => a.play().catch(() => showUnlock(true)), at * 1000)); }
   };
-  const tone = (f, at, d, v = 0.18, type = "triangle") => { if (!S.sound || !audioReady()) return; const o = AC.createOscillator(), g = AC.createGain(); o.type = type; o.frequency.value = f; g.gain.setValueAtTime(0, AC.currentTime + at); g.gain.linearRampToValueAtTime(v, AC.currentTime + at + 0.02); g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + at + d); o.connect(g).connect(master); o.start(AC.currentTime + at); o.stop(AC.currentTime + at + d + 0.05); };
+  const tone = (f, at, d, v = 0.18, type = "triangle") => { if (!S.sound || USE_TAG || !audioReady()) return; const o = AC.createOscillator(), g = AC.createGain(); o.type = type; o.frequency.value = f; g.gain.setValueAtTime(0, AC.currentTime + at); g.gain.linearRampToValueAtTime(v, AC.currentTime + at + 0.02); g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + at + d); o.connect(g).connect(master); o.start(AC.currentTime + at); o.stop(AC.currentTime + at + d + 0.05); };
   const ding = () => kaching(0);
   const fanfare = () => { kaching(0); kaching(0.35); kaching(0.7); [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, 1.1 + i * 0.12, 0.5, 0.2)); };
+
+  // Layar tetap menyala (iPhone/Android mengunci layar → dashboard berhenti & tidak bunyi).
+  let wake = null;
+  const keepAwake = async () => { try { if ("wakeLock" in navigator && !wake && document.visibilityState === "visible") { wake = await navigator.wakeLock.request("screen"); wake.addEventListener("release", () => { wake = null; }); } } catch {} };
+
   // Browser baru mengizinkan suara setelah ada sentuhan/klik/tombol pertama di halaman.
-  const firstGesture = () => { unlock(); };
-  ["pointerdown", "keydown", "touchstart"].forEach((ev) => addEventListener(ev, firstGesture, { passive: true }));
-  ensureAC();
-  setTimeout(() => { if (S.sound && !audioReady()) showUnlock(true); }, 800);
+  const GESTURES = ["pointerdown", "touchend", "click", "keydown"];
+  const firstGesture = () => { unlock(); keepAwake(); };
+  GESTURES.forEach((ev) => addEventListener(ev, firstGesture, { passive: true }));
+  // Saat kembali ke tab / layar dinyalakan lagi, iOS sering menghentikan audio ("interrupted").
+  const onVisible = () => { if (document.visibilityState !== "visible") return; keepAwake(); if (AC && AC.state !== "running") AC.resume().catch(() => {}); timers.push(setTimeout(() => { if (S.sound && !audioReady()) showUnlock(true); }, 600)); };
+  document.addEventListener("visibilitychange", onVisible);
+  ensureAC(); keepAwake();
+  timers.push(setTimeout(() => { if (S.sound && !audioReady()) showUnlock(true); }, 800));
 
   /* ---------- milestone ---------- */
   const cf = $("confetti"), cx2 = cf.getContext("2d");
@@ -337,7 +361,9 @@ export function startDashboard(): () => void {
     alive = false; timers.forEach((t) => { clearTimeout(t); clearInterval(t); }); roC.disconnect(); roG.disconnect();
     $("bMs")?.removeEventListener("click", onMs); $("ms")?.removeEventListener("click", onClose);
     $("bSound")?.removeEventListener("click", onSound);
-    ["pointerdown", "keydown", "touchstart"].forEach((ev) => removeEventListener(ev, firstGesture));
+    GESTURES.forEach((ev) => removeEventListener(ev, firstGesture));
+    document.removeEventListener("visibilitychange", onVisible);
+    try { wake?.release(); } catch {}
     removeEventListener("keydown", onKey);
     try { AC?.close(); } catch {} $("bFull")?.removeEventListener("click", onFull);
   };

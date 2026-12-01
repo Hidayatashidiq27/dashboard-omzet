@@ -72,7 +72,7 @@ export default function Dashboard() {
           <div className="actions"><button type="button" id="setCancel">Batal</button><button type="submit" className="primary" id="setSave">Simpan</button></div>
         </form>
       </div>
-      <button id="unlock" className="unlock" hidden>Klik di mana saja untuk menyalakan suara kaching</button>
+      <button id="unlock" className="unlock" hidden>Klik / ketuk layar sekali untuk menyalakan suara kaching</button>
     </>
   );
 }

@@ -107,3 +107,34 @@ textarea{width:100%;min-height:170px;font:13px/1.45 ui-monospace,Menlo,monospace
 .dlgcard .err{color:var(--warn);font-size:14px;min-height:0}
 .dlgcard .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
 .dlgcard [disabled]{opacity:.45}
+
+/* HP dimiringkan (landscape): tampilan 3 kolom seperti desktop, dipadatkan agar muat satu layar */
+@media (orientation:landscape) and (max-height:520px){
+  .app{height:100vh;height:100dvh;min-height:0;gap:6px;padding:6px max(10px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
+  header{gap:8px;flex-wrap:nowrap}
+  .logo{width:26px;height:26px;border-radius:8px;font-size:11px}
+  .brand b{font-size:13px}.brand span{display:none}
+  .live{font-size:11px;padding:3px 8px}
+  .clock{font-size:14px}
+  main{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,.9fr);gap:8px;min-height:0}
+  main>*{min-height:0;overflow:hidden}
+  .feedcol{grid-column:auto}
+  .col{gap:6px;min-height:0}
+  .label{font-size:11px}
+  .big{font-size:clamp(24px,4.4vw,40px)}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+  .stat{padding:5px 8px;border-radius:10px}
+  .stat span{font-size:10px}.stat b{font-size:15px}
+  .chart{min-height:0;padding:6px 8px;border-radius:10px}
+  .chart .top{font-size:11px}.legend{display:none}
+  .fig{min-height:0}
+  .globe{min-height:0}
+  .goal{font-size:11px;bottom:0}
+  .feed{min-height:0;max-height:none;border-radius:10px}
+  .feed h2{font-size:12px;padding:6px 10px}
+  #list li{padding:5px 10px;gap:8px}
+  .pending{font-size:11px}
+  .controls{gap:5px}
+  .controls button{padding:4px 9px;font-size:11px}
+  .status{font-size:11px}
+}
