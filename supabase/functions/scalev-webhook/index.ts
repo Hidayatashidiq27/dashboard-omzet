@@ -27,6 +27,11 @@ async function validSignature(raw: Uint8Array, signature: string | null, secret:
 
 const num = (v: unknown) => (v === null || v === undefined || v === "" ? null : Number(v));
 const isPaid = (s?: string) => s === "paid" || s === "settled";
+// ID pelanggan Scalev (angka internal) untuk mengenali order dobel. Nama/HP/email tidak disimpan.
+const customerId = (d: Json) => {
+  const v = d.customer_id ?? d.customer?.id;
+  return v === null || v === undefined || v === "" ? null : Number(v);
+};
 
 async function markPaid(id: string, at: string) {
   // paid_at diisi sekali saja: "settled" setelah "paid" tidak menghitung omzet dua kali.
@@ -61,6 +66,7 @@ async function handle(event: string, d: Json, ts: string) {
       payment_status: d.payment_status ?? null,
       is_spam: Boolean(d.is_probably_spam) || event === "order.spam_created",
       created_at: d.created_at || d.draft_time || ts,
+      ...(customerId(d) !== null ? { customer_id: customerId(d) } : {}),
     });
     if (isPaid(d.payment_status)) await markPaid(id, d.paid_time || d.settled_time || ts);
     return;
@@ -69,6 +75,7 @@ async function handle(event: string, d: Json, ts: string) {
   if (["payment.received", "order.payment_status_changed", "payment.failed"].includes(event)) {
     const row: Json = { id, order_id: d.order_id ?? null, payment_status: d.payment_status ?? null };
     if (typeof d.is_probably_spam === "boolean") row.is_spam = d.is_probably_spam;
+    if (customerId(d) !== null) row.customer_id = customerId(d);
     await upsert(row);
     if (isPaid(d.payment_status)) await markPaid(id, d.paid_time || d.settled_time || ts);
     return;
