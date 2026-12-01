@@ -370,6 +370,15 @@ export function startDashboard(): () => void {
   $("bMs").addEventListener("click", onMs); $("ms").addEventListener("click", onClose);
   $("bSound").textContent = "Suara: " + (S.sound ? "nyala" : "mati");
   $("bSound").addEventListener("click", onSound); $("bFull").addEventListener("click", onFull);
+  // Satu tombol Menu: klik → muncul pilihan; klik di luar / Esc / pilih item → tertutup (kecuali Suara, biar statusnya kelihatan)
+  const menu = $("menu"), bMenu = $("bMenu");
+  const setMenu = (on) => { menu.hidden = !on; bMenu.setAttribute("aria-expanded", String(on)); };
+  const onMenuBtn = (e) => { e.stopPropagation(); setMenu(menu.hidden); };
+  const onMenuItem = (e) => { if (e.target.closest("button") && e.target.closest("button").id !== "bSound") setMenu(false); };
+  const onDocClick = (e) => { if (!menu.hidden && !e.target.closest(".menuwrap")) setMenu(false); };
+  const onMenuKey = (e) => { if (e.key === "Escape" && !menu.hidden) { setMenu(false); bMenu.focus(); } };
+  bMenu.addEventListener("click", onMenuBtn); menu.addEventListener("click", onMenuItem);
+  document.addEventListener("click", onDocClick); addEventListener("keydown", onMenuKey);
 
   stats(); poll();
   requestAnimationFrame(tick); requestAnimationFrame(drawGlobe);
@@ -378,6 +387,8 @@ export function startDashboard(): () => void {
     alive = false; timers.forEach((t) => { clearTimeout(t); clearInterval(t); }); roC.disconnect(); roG.disconnect();
     $("bMs")?.removeEventListener("click", onMs); $("ms")?.removeEventListener("click", onClose);
     $("bSound")?.removeEventListener("click", onSound);
+    bMenu?.removeEventListener("click", onMenuBtn); menu?.removeEventListener("click", onMenuItem);
+    document.removeEventListener("click", onDocClick); removeEventListener("keydown", onMenuKey);
     GESTURES.forEach((ev) => removeEventListener(ev, firstGesture));
     document.removeEventListener("visibilitychange", onVisible);
     try { wake?.release(); } catch {}

@@ -145,3 +145,12 @@ textarea{width:100%;min-height:170px;font:13px/1.45 ui-monospace,Menlo,monospace
 .globe canvas{cursor:grab;touch-action:none}
 .globe canvas.grab{cursor:grabbing}
 .goal{pointer-events:none}
+
+/* satu tombol Menu */
+.menuwrap{position:relative}
+.menubtn{display:inline-flex;align-items:center;gap:8px}
+.menu{position:absolute;left:0;bottom:calc(100% + 8px);z-index:40;display:flex;flex-direction:column;gap:4px;min-width:220px;padding:6px;background:#0d1322;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.menu[hidden]{display:none}
+.menu button{text-align:left;border:0;background:transparent;min-height:40px;width:100%}
+.menu button:hover{background:#16203a}
+@media (orientation:landscape) and (max-height:520px){.menu{min-width:180px}.menu button{min-height:32px;font-size:12px}}

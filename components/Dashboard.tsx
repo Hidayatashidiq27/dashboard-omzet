@@ -38,17 +38,25 @@ export default function Dashboard() {
           </section>
           <section className="col feedcol">
             <div className="feed">
-              <h2>Order masuk (sudah bayar)<span id="feedCount"></span></h2>
+              <h2>Order Paid Live<span id="feedCount"></span></h2>
               <ul id="list"></ul>
               <div className="pending" id="pendTxt"></div>
             </div>
           </section>
         </main>
         <div className="controls">
-          <button id="bSet">Atur milestone</button>
-          <button id="bMs">Uji pop-up milestone</button>
-          <button id="bSound">Suara: nyala</button>
-          <button id="bFull">Layar penuh</button>
+          <div className="menuwrap">
+            <button id="bMenu" className="menubtn" aria-haspopup="true" aria-expanded="false" aria-controls="menu" title="Menu">
+              <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
+              <span>Menu</span>
+            </button>
+            <div id="menu" className="menu" role="menu" hidden>
+              <button id="bSet" role="menuitem">Atur milestone</button>
+              <button id="bMs" role="menuitem">Uji pop-up milestone</button>
+              <button id="bSound" role="menuitem">Suara: nyala</button>
+              <button id="bFull" role="menuitem">Layar penuh</button>
+            </div>
+          </div>
           <span className="note status" id="status">Memuat data…</span>
         </div>
       </div>
