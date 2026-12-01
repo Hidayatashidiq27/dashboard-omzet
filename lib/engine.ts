@@ -16,7 +16,7 @@ export function startDashboard(): () => void {
   const timers = [];
 
   const S = { rev: 0, shown: 0, paid: 0, created: 0, createdPaid: 0, pend: 0, today: new Array(96).fill(0), yday: new Array(96).fill(0),
-    feed: [], ms: -1, day: null, dayStart: Date.now(), seen: new Set(), first: true, sound: false, pings: [], marks: [] };
+    feed: [], ms: -1, day: null, dayStart: Date.now(), seen: new Set(), first: true, sound: (() => { try { return localStorage.getItem("omzet_sound") !== "0"; } catch { return true; } })(), pings: [], marks: [] };
   const minuteNow = () => Math.max(0, (Date.now() - S.dayStart) / 60000);
 
   /* ---------- angka ---------- */
@@ -142,11 +142,37 @@ export function startDashboard(): () => void {
     requestAnimationFrame(drawGlobe);
   }
 
-  /* ---------- suara ---------- */
-  let AC = null;
-  const tone = (f, at, d, v = 0.18, type = "triangle") => { if (!S.sound || !AC) return; const o = AC.createOscillator(), g = AC.createGain(); o.type = type; o.frequency.value = f; g.gain.setValueAtTime(0, AC.currentTime + at); g.gain.linearRampToValueAtTime(v, AC.currentTime + at + 0.02); g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + at + d); o.connect(g).connect(AC.destination); o.start(AC.currentTime + at); o.stop(AC.currentTime + at + d + 0.05); };
-  const ding = () => { tone(1318, 0, 0.25, 0.12); tone(1760, 0.08, 0.35, 0.1); };
-  const fanfare = () => { [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, i * 0.12, 0.5, 0.2)); tone(262, 0, 1.4, 0.12, "sawtooth"); };
+  /* ---------- suara: kaching otomatis nyala, volume besar ---------- */
+  let AC = null, KA = null, master = null;
+  const ensureAC = () => {
+    if (AC) return AC;
+    try {
+      AC = new AudioContext();
+      const comp = AC.createDynamicsCompressor(); comp.threshold.value = -6; comp.ratio.value = 4;
+      master = AC.createGain(); master.gain.value = 2.2; // dorong volume di atas 100%, dijaga compressor agar tidak pecah
+      master.connect(comp).connect(AC.destination);
+      fetch("/kaching.mp3").then((r) => r.arrayBuffer()).then((b) => AC.decodeAudioData(b)).then((buf) => { KA = buf; }).catch(() => {});
+    } catch {}
+    return AC;
+  };
+  const audioReady = () => AC && AC.state === "running";
+  const showUnlock = (on) => { const u = $("unlock"); if (u) u.hidden = !on; };
+  const unlock = () => { ensureAC(); AC?.resume().then(() => { if (audioReady()) showUnlock(false); }).catch(() => {}); };
+  const kaching = (at = 0) => {
+    if (!S.sound) return;
+    ensureAC();
+    if (!audioReady()) { showUnlock(true); return; }
+    if (KA) { const src = AC.createBufferSource(); src.buffer = KA; src.connect(master); src.start(AC.currentTime + at); }
+    else { const a = new Audio("/kaching.mp3"); a.volume = 1; setTimeout(() => a.play().catch(() => showUnlock(true)), at * 1000); }
+  };
+  const tone = (f, at, d, v = 0.18, type = "triangle") => { if (!S.sound || !audioReady()) return; const o = AC.createOscillator(), g = AC.createGain(); o.type = type; o.frequency.value = f; g.gain.setValueAtTime(0, AC.currentTime + at); g.gain.linearRampToValueAtTime(v, AC.currentTime + at + 0.02); g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + at + d); o.connect(g).connect(master); o.start(AC.currentTime + at); o.stop(AC.currentTime + at + d + 0.05); };
+  const ding = () => kaching(0);
+  const fanfare = () => { kaching(0); kaching(0.35); kaching(0.7); [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, 1.1 + i * 0.12, 0.5, 0.2)); };
+  // Browser baru mengizinkan suara setelah ada sentuhan/klik/tombol pertama di halaman.
+  const firstGesture = () => { unlock(); };
+  ["pointerdown", "keydown", "touchstart"].forEach((ev) => addEventListener(ev, firstGesture, { passive: true }));
+  ensureAC();
+  setTimeout(() => { if (S.sound && !audioReady()) showUnlock(true); }, 800);
 
   /* ---------- milestone ---------- */
   const cf = $("confetti"), cx2 = cf.getContext("2d");
@@ -218,9 +244,10 @@ export function startDashboard(): () => void {
   /* ---------- tombol ---------- */
   const onMs = () => celebrate(MILESTONES[S.ms + 1] || MILESTONES[S.ms], false);
   const onClose = () => $("ms").classList.remove("on");
-  const onSound = (e) => { try { AC = AC || new AudioContext(); AC.resume(); } catch {} S.sound = !S.sound; e.currentTarget.textContent = "Suara: " + (S.sound ? "nyala" : "mati"); try { localStorage.setItem("omzet_sound", S.sound ? "1" : "0"); } catch {} if (S.sound) ding(); };
+  const onSound = (e) => { unlock(); S.sound = !S.sound; e.currentTarget.textContent = "Suara: " + (S.sound ? "nyala" : "mati"); try { localStorage.setItem("omzet_sound", S.sound ? "1" : "0"); } catch {} if (S.sound) setTimeout(ding, 150); else showUnlock(false); };
   const onFull = () => { const d = document; (d.fullscreenElement ? d.exitFullscreen() : d.documentElement.requestFullscreen?.())?.catch?.(() => {}); };
   $("bMs").addEventListener("click", onMs); $("ms").addEventListener("click", onClose);
+  $("bSound").textContent = "Suara: " + (S.sound ? "nyala" : "mati");
   $("bSound").addEventListener("click", onSound); $("bFull").addEventListener("click", onFull);
 
   stats(); poll();
@@ -229,6 +256,8 @@ export function startDashboard(): () => void {
   return () => {
     alive = false; timers.forEach((t) => { clearTimeout(t); clearInterval(t); }); roC.disconnect(); roG.disconnect();
     $("bMs")?.removeEventListener("click", onMs); $("ms")?.removeEventListener("click", onClose);
-    $("bSound")?.removeEventListener("click", onSound); $("bFull")?.removeEventListener("click", onFull);
+    $("bSound")?.removeEventListener("click", onSound);
+    ["pointerdown", "keydown", "touchstart"].forEach((ev) => removeEventListener(ev, firstGesture));
+    try { AC?.close(); } catch {} $("bFull")?.removeEventListener("click", onFull);
   };
 }

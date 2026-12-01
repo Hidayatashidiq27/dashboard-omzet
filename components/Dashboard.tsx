@@ -46,13 +46,14 @@ export default function Dashboard() {
         </main>
         <div className="controls">
           <button id="bMs">Uji pop-up milestone</button>
-          <button id="bSound">Suara: mati</button>
+          <button id="bSound">Suara: nyala</button>
           <button id="bFull">Layar penuh</button>
           <span className="note status" id="status">Memuat data…</span>
         </div>
       </div>
       <div id="ms" role="dialog" aria-live="assertive"><div className="mscard" id="msCard"></div></div>
       <canvas id="confetti"></canvas>
+      <button id="unlock" className="unlock" hidden>Klik di mana saja untuk menyalakan suara kaching</button>
     </>
   );
 }
