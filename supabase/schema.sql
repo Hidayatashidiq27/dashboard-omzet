@@ -89,3 +89,58 @@ $$;
 
 revoke all on function public.omzet_snapshot(text) from public, anon, authenticated;
 grant execute on function public.omzet_snapshot(text) to service_role;
+
+-- ===== Akses dashboard (Vercel) + pengaturan milestone =====
+-- Dashboard memakai publishable key + DASHBOARD_API_KEY; hanya hash SHA-256 kunci yang disimpan:
+--   insert into omzet_private.config(key, value) values ('dashboard_key_sha256', '<sha256 hex dari DASHBOARD_API_KEY>');
+create schema if not exists omzet_private;
+revoke all on schema omzet_private from public, anon, authenticated;
+create table if not exists omzet_private.config (key text primary key, value text not null);
+revoke all on table omzet_private.config from public, anon, authenticated;
+insert into omzet_private.config(key, value) values ('milestones', '{"mode":"step","step":1000000}') on conflict (key) do nothing;
+
+create or replace function public.omzet_check_key(p_key text)
+returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select p_key is not null and exists (
+    select 1 from omzet_private.config
+    where key = 'dashboard_key_sha256' and value = encode(sha256(convert_to(p_key, 'UTF8')), 'hex'));
+$$;
+revoke all on function public.omzet_check_key(text) from public, anon, authenticated;
+
+create or replace function public.omzet_snapshot_secure(p_key text, p_tz text default 'Asia/Jakarta')
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+begin
+  if not public.omzet_check_key(p_key) then raise exception 'unauthorized' using errcode = '28000'; end if;
+  return public.omzet_snapshot(p_tz) || jsonb_build_object(
+    'milestones', coalesce((select value::jsonb from omzet_private.config where key = 'milestones'),
+                           '{"mode":"step","step":1000000}'::jsonb));
+end; $$;
+revoke all on function public.omzet_snapshot_secure(text, text) from public;
+grant execute on function public.omzet_snapshot_secure(text, text) to anon, authenticated, service_role;
+
+create or replace function public.omzet_set_milestones_secure(p_key text, p_cfg jsonb)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_mode text := p_cfg->>'mode'; v_step numeric; v_list jsonb; v_clean jsonb;
+begin
+  if not public.omzet_check_key(p_key) then raise exception 'unauthorized' using errcode = '28000'; end if;
+  if v_mode = 'step' then
+    v_step := (p_cfg->>'step')::numeric;
+    if v_step is null or v_step < 10000 or v_step > 1000000000 then
+      raise exception 'Kelipatan harus antara Rp10.000 dan Rp1.000.000.000' using errcode = '22023'; end if;
+    v_clean := jsonb_build_object('mode', 'step', 'step', round(v_step));
+  elsif v_mode = 'list' then
+    v_list := p_cfg->'values';
+    if jsonb_typeof(v_list) <> 'array' or jsonb_array_length(v_list) = 0 or jsonb_array_length(v_list) > 100 then
+      raise exception 'Daftar milestone harus berisi 1 sampai 100 angka' using errcode = '22023'; end if;
+    select jsonb_agg(x order by x) into v_list
+    from (select distinct round((e #>> '{}')::numeric) x from jsonb_array_elements(v_list) e) s
+    where x >= 1000 and x <= 100000000000;
+    if v_list is null then raise exception 'Daftar milestone tidak valid' using errcode = '22023'; end if;
+    v_clean := jsonb_build_object('mode', 'list', 'values', v_list);
+  else raise exception 'Mode harus step atau list' using errcode = '22023'; end if;
+  insert into omzet_private.config(key, value) values ('milestones', v_clean::text)
+  on conflict (key) do update set value = excluded.value;
+  return v_clean;
+end; $$;
+revoke all on function public.omzet_set_milestones_secure(text, jsonb) from public;
+grant execute on function public.omzet_set_milestones_secure(text, jsonb) to anon, authenticated, service_role;
