@@ -17,7 +17,8 @@ export function startDashboard(): () => void {
 
   const S = { rev: 0, shown: 0, paid: 0, created: 0, createdPaid: 0, pend: 0, today: new Array(96).fill(0), yday: new Array(96).fill(0),
     feed: [], ms: -1, day: null, dayStart: Date.now(), seen: new Set(), first: true, msCfg: DEFAULT_MS, lastMs: 0, sound: (() => { try { return localStorage.getItem("omzet_sound") !== "0"; } catch { return true; } })(), pings: [], marks: [] };
-  const minuteNow = () => Math.max(0, (Date.now() - S.dayStart) / 60000);
+  const nowMs = () => (S.sim ? S.simT : Date.now());
+  const minuteNow = () => Math.max(0, (nowMs() - S.dayStart) / 60000);
 
   /* ---------- milestone: kelipatan atau daftar sendiri ---------- */
   const msList = (cfg) => (cfg.mode === "list" ? [...(cfg.values || [])].map(Number).filter((x) => x > 0).sort((a, b) => a - b) : null);
@@ -54,13 +55,13 @@ export function startDashboard(): () => void {
     $("rev").innerHTML = "<small>Rp</small>" + fmt(S.shown);
     requestAnimationFrame(tick);
   }
-  const clock = () => { $("clock").textContent = new Date().toLocaleTimeString("id-ID", { timeZone: TZ }); };
+  const clock = () => { $("clock").textContent = new Date(nowMs()).toLocaleTimeString("id-ID", { timeZone: TZ }); };
   timers.push(setInterval(clock, 1000)); clock();
 
   /* ---------- feed (identitas & lokasi pembeli sengaja disamarkan) ---------- */
   const filler = (n) => Array.from({ length: n }, () => pick("abcdeghiklmnoprstuw")).join("");
   const ago = (iso) => {
-    const x = (Date.now() - new Date(iso).getTime()) / 60000;
+    const x = Math.max(0, nowMs() - new Date(iso).getTime()) / 60000;
     return x < 1 ? "baru saja" : x < 60 ? Math.floor(x) + " mnt lalu" : new Date(iso).toLocaleTimeString("id-ID", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
   };
   const liHTML = (o, isNew) => `<li${isNew ? ' class="new"' : ""}><span class="src" title="Scalev"><img src="/scalev.png" alt="Scalev"></span><div><b><span class="blur" aria-hidden="true">${filler(7 + Math.floor(Math.random() * 6))} · ${filler(5 + Math.floor(Math.random() * 5))}</span></b><span><span class="blur" aria-hidden="true">${filler(12 + Math.floor(Math.random() * 10))} · ${filler(4 + Math.floor(Math.random() * 4))}</span></span></div><em>+${esc(rpk(Number(o.amount) || 0))}<small data-t="${esc(o.paid_at)}">${esc(ago(o.paid_at))}</small></em></li>`;
@@ -246,10 +247,10 @@ export function startDashboard(): () => void {
   }
   let msTimer;
   function celebrate(v, real = true) {
-    $("msCard").innerHTML = `<p>${real ? "Milestone tercapai" : "Pratinjau milestone"}</p><h1>Rp${esc(fmt(v))}</h1><span>${real ? "Order dibayar ke-" + esc(fmt(S.paid)) + " · pukul " + esc(new Date().toLocaleTimeString("id-ID", { timeZone: TZ, hour: "2-digit", minute: "2-digit" })) : "Begini tampilannya saat omzet menembus target"}</span>`;
+    $("msCard").innerHTML = `<p>${real ? "Milestone tercapai" : "Pratinjau milestone"}</p><h1>Rp${esc(fmt(v))}</h1><span>${real ? "Order dibayar ke-" + esc(fmt(S.paid)) + " · pukul " + esc(new Date(nowMs()).toLocaleTimeString("id-ID", { timeZone: TZ, hour: "2-digit", minute: "2-digit" })) : "Begini tampilannya saat omzet menembus target"}</span>`;
     $("ms").classList.add("on");
     if (!reduce) { burst(); timers.push(setTimeout(burst, 700)); timers.push(setTimeout(burst, 1500)); }
-    fanfare(); clearTimeout(msTimer); msTimer = setTimeout(() => $("ms").classList.remove("on"), 8000);
+    fanfare(); clearTimeout(msTimer); msTimer = setTimeout(() => $("ms").classList.remove("on"), S.sim ? 4500 : 8000);
   }
   function checkMs(silent) {
     const h = msBelow(S.rev);
@@ -259,6 +260,7 @@ export function startDashboard(): () => void {
   /* ---------- data dari server ---------- */
   async function poll() {
     if (!alive) return;
+    if (S.sim) { timers.push(setTimeout(poll, POLL_MS)); return; } // simulasi berjalan: data asli ditahan dulu
     try {
       const r = await fetch("/api/snapshot", { cache: "no-store" });
       if (r.status === 401) { location.href = "/login"; return; }
@@ -298,6 +300,63 @@ export function startDashboard(): () => void {
     }
     if (alive) timers.push(setTimeout(poll, POLL_MS));
   }
+
+  /* ---------- simulasi hari ini: putar ulang order dibayar hari ini dari Rp0 ---------- */
+  let simTimers = [], simTick = null;
+  const cd = document.createElement("div"); cd.id = "simCd"; cd.hidden = true; document.body.appendChild(cd);
+  const setSimBtn = () => { const b = $("bSim"); if (b) b.textContent = S.sim ? "Hentikan simulasi" : "Simulasi hari ini"; };
+  function stopSim(msg) {
+    simTimers.forEach(clearTimeout); simTimers = []; clearInterval(simTick); simTick = null; cd.hidden = true;
+    S.sim = false; S.first = true; S.pings = []; S.marks = []; setSimBtn(); clock();
+    $("status").className = "status"; $("status").textContent = msg || "Simulasi dihentikan, kembali ke data live…";
+  }
+  async function startSim() {
+    if (S.sim) return stopSim();
+    unlock();
+    $("status").className = "status"; $("status").textContent = "Menyiapkan simulasi…";
+    let orders = [];
+    try {
+      const r = await fetch("/api/replay", { cache: "no-store" });
+      if (r.status === 401) { location.href = "/login"; return; }
+      const d = await r.json(); if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
+      orders = d.orders || []; S.dayStart = new Date(d.day_start).getTime();
+    } catch (e) { $("status").className = "status err"; $("status").textContent = "Simulasi gagal dimuat: " + (e?.message || e); return; }
+    if (!orders.length) { $("status").textContent = "Belum ada order dibayar hari ini untuk disimulasikan."; return; }
+    // reset tampilan ke nol
+    S.sim = true; setSimBtn();
+    const T = orders.map((o) => new Date(o.paid_at).getTime());
+    S.simT = Math.max(S.dayStart, T[0] - 10 * 60000);
+    S.rev = 0; S.shown = 0; S.paid = 0; S.lastMs = 0; S.today = new Array(96).fill(0); S.pings = []; S.marks = [];
+    renderFeed([]); stats(); chart(); clock(); $("ms").classList.remove("on");
+    // waktu nyata dipadatkan: total ±1,8 dtk per order (15–90 dtk), jeda tiap order 0,5–4 dtk
+    const span = Math.max(1, T[T.length - 1] - S.simT), total = Math.min(90, Math.max(15, orders.length * 1.8)) * 1000;
+    const keys = [[0, S.simT]]; let w = 0, prev = S.simT;
+    T.forEach((t) => { w += Math.min(4000, Math.max(500, ((t - prev) / span) * total)); keys.push([w, t]); prev = t; });
+    // hitung mundur 3-2-1 supaya sempat mulai rekam
+    let n = 3; cd.textContent = n; cd.hidden = false;
+    $("status").textContent = "Simulasi hari ini · " + orders.length + " order";
+    const step = () => { n--; if (n > 0) { cd.textContent = n; simTimers.push(setTimeout(step, 1000)); } else { cd.hidden = true; run(); } };
+    simTimers.push(setTimeout(step, 1000));
+    function run() {
+      const t0 = performance.now();
+      simTick = setInterval(() => { // jam ikut berjalan mulus di antara order
+        const e = performance.now() - t0; let i = 1; while (i < keys.length - 1 && keys[i][0] < e) i++;
+        const [wa, ta] = keys[i - 1], [wb, tb] = keys[i]; S.simT = e >= wb ? tb : ta + ((e - wa) / Math.max(1, wb - wa)) * (tb - ta); clock();
+      }, 100);
+      orders.forEach((o, i) => simTimers.push(setTimeout(() => {
+        if (!S.sim) return;
+        const amt = Number(o.amount) || 0; S.simT = T[i];
+        S.rev += amt; S.paid += 1;
+        const k = Math.floor((T[i] - S.dayStart) / 900000); if (k >= 0 && k < 96) S.today[k] += amt;
+        prependFeed(o);
+        if (o.lat != null && o.lng != null) { S.pings.push({ lat: o.lat, lng: o.lng, amount: amt, t0: performance.now() }); S.marks.push({ lat: o.lat, lng: o.lng, t0: performance.now() }); }
+        ding(); checkMs(false); stats(); chart();
+      }, keys[i + 1][0])));
+      simTimers.push(setTimeout(() => stopSim("Simulasi selesai · kembali ke data live"), keys[keys.length - 1][0] + 9000));
+    }
+  }
+  const onSim = () => startSim();
+  $("bSim").addEventListener("click", onSim);
 
   /* ---------- dialog atur milestone ---------- */
   const parseRp = (txt) => {
@@ -386,7 +445,8 @@ export function startDashboard(): () => void {
   return () => {
     alive = false; timers.forEach((t) => { clearTimeout(t); clearInterval(t); }); roC.disconnect(); roG.disconnect();
     $("bMs")?.removeEventListener("click", onMs); $("ms")?.removeEventListener("click", onClose);
-    $("bSound")?.removeEventListener("click", onSound);
+    $("bSound")?.removeEventListener("click", onSound); $("bSim")?.removeEventListener("click", onSim);
+    simTimers.forEach(clearTimeout); clearInterval(simTick); cd.remove();
     bMenu?.removeEventListener("click", onMenuBtn); menu?.removeEventListener("click", onMenuItem);
     document.removeEventListener("click", onDocClick); removeEventListener("keydown", onMenuKey);
     GESTURES.forEach((ev) => removeEventListener(ev, firstGesture));

@@ -144,3 +144,19 @@ begin
 end; $$;
 revoke all on function public.omzet_set_milestones_secure(text, jsonb) from public;
 grant execute on function public.omzet_set_milestones_secure(text, jsonb) to anon, authenticated, service_role;
+
+-- Data untuk tombol "Simulasi hari ini": semua order dibayar hari ini (tanpa data pembeli), urut dari paling awal.
+create or replace function public.omzet_replay_secure(p_key text, p_tz text default 'Asia/Jakarta')
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare d0 timestamptz := (date_trunc('day', now() at time zone p_tz)) at time zone p_tz;
+begin
+  if not public.omzet_check_key(p_key) then raise exception 'unauthorized' using errcode = '28000'; end if;
+  return jsonb_build_object(
+    'day_start', d0,
+    'orders', coalesce((
+      select jsonb_agg(jsonb_build_object('id', id, 'amount', amount, 'paid_at', paid_at, 'lat', lat, 'lng', lng) order by paid_at)
+      from public.omzet_orders
+      where not is_spam and not deleted and paid_at >= d0 and paid_at < d0 + interval '1 day'), '[]'::jsonb));
+end; $$;
+revoke all on function public.omzet_replay_secure(text, text) from public;
+grant execute on function public.omzet_replay_secure(text, text) to anon, authenticated, service_role;

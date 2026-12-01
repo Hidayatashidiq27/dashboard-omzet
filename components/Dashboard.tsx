@@ -52,6 +52,7 @@ export default function Dashboard() {
             </button>
             <div id="menu" className="menu" role="menu" hidden>
               <button id="bSet" role="menuitem">Atur milestone</button>
+              <button id="bSim" role="menuitem">Simulasi hari ini</button>
               <button id="bMs" role="menuitem">Uji pop-up milestone</button>
               <button id="bSound" role="menuitem">Suara: nyala</button>
               <button id="bFull" role="menuitem">Layar penuh</button>

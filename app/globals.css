@@ -154,3 +154,7 @@ textarea{width:100%;min-height:170px;font:13px/1.45 ui-monospace,Menlo,monospace
 .menu button{text-align:left;border:0;background:transparent;min-height:40px;width:100%}
 .menu button:hover{background:#16203a}
 @media (orientation:landscape) and (max-height:520px){.menu{min-width:180px}.menu button{min-height:32px;font-size:12px}}
+
+/* hitung mundur simulasi */
+#simCd{position:fixed;inset:0;z-index:60;display:grid;place-items:center;font-weight:800;font-size:clamp(90px,18vw,240px);color:var(--gold);background:rgba(4,7,14,.55);pointer-events:none;animation:pop .6s ease}
+#simCd[hidden]{display:none}
