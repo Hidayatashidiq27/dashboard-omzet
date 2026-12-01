@@ -33,6 +33,8 @@ create table if not exists public.omzet_webhook_events (
 alter table public.omzet_orders enable row level security;
 alter table public.omzet_webhook_events enable row level security;
 revoke all on table public.omzet_orders, public.omzet_webhook_events from anon, authenticated;
+-- Edge Function webhook memakai service_role: wajib diberi izin eksplisit (project baru tidak otomatis).
+grant select, insert, update, delete on table public.omzet_orders, public.omzet_webhook_events to service_role;
 
 -- Ringkasan untuk dashboard (dipanggil server dengan service role).
 create or replace function public.omzet_snapshot(p_tz text default 'Asia/Jakarta')
