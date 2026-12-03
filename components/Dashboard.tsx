@@ -9,15 +9,19 @@ export default function Dashboard() {
       <div className="app">
         <header>
           <div className="logo">HD</div>
-          <div className="brand"><b>Hidayat Digital</b><span>Omzet semua toko · hari ini</span></div>
+          <div className="brand"><b>Hidayat Digital</b><span id="brandSub">Omzet semua toko · hari ini</span></div>
           <div className="live"><i></i>Webhook Scalev · live</div>
+          <button id="bDate" className="datebtn" aria-haspopup="dialog" aria-controls="calDlg" title="Kalender omzet">
+            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M3.5 10h17M8 3v4M16 3v4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
+            <span id="dateTxt">--</span>
+          </button>
           <div className="clock" id="clock">--.--.--</div>
         </header>
         <div className="banner" id="banner" hidden></div>
         <main>
           <section className="col">
             <div>
-              <div className="label">Omzet dibayar hari ini</div>
+              <div className="label" id="revLabel">Omzet dibayar hari ini</div>
               <div className="big" id="rev"><small>Rp</small>0</div>
             </div>
             <div className="stats">
@@ -63,6 +67,24 @@ export default function Dashboard() {
       </div>
       <div id="ms" role="dialog" aria-live="assertive"><div className="mscard" id="msCard"></div></div>
       <canvas id="confetti"></canvas>
+      <div id="calDlg" className="dlg" hidden role="dialog" aria-modal="true" aria-labelledby="calTitle">
+        <div className="dlgcard calcard">
+          <div className="calhead">
+            <button type="button" id="calPrev" aria-label="Bulan sebelumnya">‹</button>
+            <h2 id="calTitle">Kalender</h2>
+            <button type="button" id="calNext" aria-label="Bulan berikutnya">›</button>
+          </div>
+          <div className="calgrid" id="calGrid"></div>
+          <p className="calsum" id="calSum"></p>
+          <p className="err" id="calErr" role="alert"></p>
+          <div className="calsel" id="calSel"></div>
+          <div className="actions">
+            <button type="button" id="calToday">Hari ini</button>
+            <button type="button" id="calClose">Tutup</button>
+            <button type="button" id="calGo" className="primary">Simulasikan tanggal ini</button>
+          </div>
+        </div>
+      </div>
       <div id="setDlg" className="dlg" hidden role="dialog" aria-labelledby="setTitle">
         <form id="setForm" className="dlgcard">
           <h2 id="setTitle">Atur milestone</h2>

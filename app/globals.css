@@ -158,3 +158,28 @@ textarea{width:100%;min-height:170px;font:13px/1.45 ui-monospace,Menlo,monospace
 /* hitung mundur simulasi */
 #simCd{position:fixed;inset:0;z-index:60;display:grid;place-items:center;font-weight:800;font-size:clamp(90px,18vw,240px);color:var(--gold);background:rgba(4,7,14,.55);pointer-events:none;animation:pop .6s ease}
 #simCd[hidden]{display:none}
+
+/* tanggal di header + kalender omzet */
+.datebtn{display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:0 12px;font-size:14px;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:999px}
+.datebtn svg{color:var(--gold)}
+.calcard{width:min(560px,100%)}
+.calhead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.calhead h2{font-size:20px;text-transform:capitalize}
+.calhead button{min-width:44px;font-size:22px;padding:0}
+.calgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.calw{text-align:center;font-size:12px;color:var(--mute);padding:4px 0}
+.cald{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:56px;padding:4px 2px;border-radius:10px;background:#0f1628}
+.cald b{font-size:15px;font-weight:600}
+.cald i{font-style:normal;font-size:11px;font-weight:700;color:var(--paid);min-height:14px;font-variant-numeric:tabular-nums}
+.cald.today{border-color:var(--gold)}
+.cald.sel{background:linear-gradient(135deg,var(--gold),var(--gold2));color:#1a1200;border-color:transparent}
+.cald.sel i{color:#0b3d24}
+.cald:disabled{opacity:.3;cursor:default}
+.calsum{margin:0;color:var(--mute);font-size:13px}.calsum b{color:var(--paid)}
+.calsel{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border:1px solid var(--line);border-radius:12px}
+.calsel b{text-transform:capitalize}.calsel span{color:var(--paid);font-weight:600}
+#calErr:empty{display:none}
+@media(max-width:520px){.cald{min-height:48px}.cald i{font-size:9.5px}.datebtn span{font-size:12px}}
+@media (orientation:landscape) and (max-height:520px){.datebtn{min-height:26px;padding:0 8px;font-size:11px}.calcard{max-height:calc(100dvh - 16px)}.cald{min-height:38px}}
+.calcard .actions button{white-space:nowrap}
+@media(max-width:520px){.calcard{padding:16px}.calcard .actions{gap:6px}.calcard .actions button{padding:0 10px;font-size:13px}}

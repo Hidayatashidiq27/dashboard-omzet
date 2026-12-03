@@ -145,18 +145,67 @@ end; $$;
 revoke all on function public.omzet_set_milestones_secure(text, jsonb) from public;
 grant execute on function public.omzet_set_milestones_secure(text, jsonb) to anon, authenticated, service_role;
 
--- Data untuk tombol "Simulasi hari ini": semua order dibayar hari ini (tanpa data pembeli), urut dari paling awal.
-create or replace function public.omzet_replay_secure(p_key text, p_tz text default 'Asia/Jakarta')
+
+-- Simulasi untuk tanggal tertentu (default: hari ini). Tanpa data pembeli.
+drop function if exists public.omzet_replay_secure(text, text);
+create or replace function public.omzet_replay_secure(p_key text, p_tz text default 'Asia/Jakarta', p_date date default null)
 returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
-declare d0 timestamptz := (date_trunc('day', now() at time zone p_tz)) at time zone p_tz;
+declare
+  v_day date := coalesce(p_date, (now() at time zone p_tz)::date);
+  d0 timestamptz := (v_day::timestamp) at time zone p_tz;
+  d1 timestamptz := ((v_day + 1)::timestamp) at time zone p_tz;
+begin
+  if not public.omzet_check_key(p_key) then raise exception 'unauthorized' using errcode = '28000'; end if;
+  return (
+    with v as (
+      select o.*, coalesce(o.customer_id::text, 'order:' || o.id) as buyer
+      from public.omzet_orders o where not o.is_spam and not o.deleted
+    ),
+    t as (select * from v where created_at >= d0 and created_at < d1),
+    pb as (select distinct buyer from v where paid_at >= d0 and paid_at < d1),
+    bins as (select generate_series(0, 95) as i)
+    select jsonb_build_object(
+      'date', v_day,
+      'day_start', d0,
+      'created', (select count(distinct buyer) from t),
+      'created_paid', (select count(distinct buyer) from t where paid_at is not null and paid_at < d1),
+      'pending', (select count(distinct buyer) from t
+                  where (paid_at is null or paid_at >= d1)
+                    and coalesce(status, '') not in ('canceled', 'closed', 'rts', 'shipped_rts')
+                    and buyer not in (select buyer from pb)),
+      'yday_bins', (
+        select jsonb_agg(coalesce(s, 0) order by i) from bins
+        left join (
+          select floor(extract(epoch from (paid_at - (d0 - interval '1 day'))) / 900)::int as k, sum(amount) as s
+          from v where paid_at >= d0 - interval '1 day' and paid_at < d0 group by 1
+        ) x on x.k = bins.i),
+      'orders', coalesce((
+        select jsonb_agg(jsonb_build_object('id', id, 'amount', amount, 'paid_at', paid_at, 'lat', lat, 'lng', lng) order by paid_at)
+        from v where paid_at >= d0 and paid_at < d1), '[]'::jsonb)));
+end; $$;
+revoke all on function public.omzet_replay_secure(text, text, date) from public;
+grant execute on function public.omzet_replay_secure(text, text, date) to anon, authenticated, service_role;
+
+-- Kalender: total omzet dibayar per tanggal dalam satu bulan.
+create or replace function public.omzet_calendar_secure(p_key text, p_tz text default 'Asia/Jakarta', p_month date default null)
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare
+  m0 date := date_trunc('month', coalesce(p_month, (now() at time zone p_tz)::date))::date;
+  m1 date := (m0 + interval '1 month')::date;
 begin
   if not public.omzet_check_key(p_key) then raise exception 'unauthorized' using errcode = '28000'; end if;
   return jsonb_build_object(
-    'day_start', d0,
-    'orders', coalesce((
-      select jsonb_agg(jsonb_build_object('id', id, 'amount', amount, 'paid_at', paid_at, 'lat', lat, 'lng', lng) order by paid_at)
-      from public.omzet_orders
-      where not is_spam and not deleted and paid_at >= d0 and paid_at < d0 + interval '1 day'), '[]'::jsonb));
+    'month', m0,
+    'today', (now() at time zone p_tz)::date,
+    'days', coalesce((
+      select jsonb_object_agg(d, jsonb_build_object('revenue', rev, 'paid', n))
+      from (
+        select (paid_at at time zone p_tz)::date as d, sum(amount) as rev, count(*) as n
+        from public.omzet_orders
+        where not is_spam and not deleted
+          and paid_at >= (m0::timestamp at time zone p_tz) and paid_at < (m1::timestamp at time zone p_tz)
+        group by 1
+      ) x), '{}'::jsonb));
 end; $$;
-revoke all on function public.omzet_replay_secure(text, text) from public;
-grant execute on function public.omzet_replay_secure(text, text) to anon, authenticated, service_role;
+revoke all on function public.omzet_calendar_secure(text, text, date) from public;
+grant execute on function public.omzet_calendar_secure(text, text, date) to anon, authenticated, service_role;

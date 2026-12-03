@@ -18,6 +18,20 @@ export function startDashboard(): () => void {
   const S = { rev: 0, shown: 0, paid: 0, created: 0, createdPaid: 0, pend: 0, today: new Array(96).fill(0), yday: new Array(96).fill(0),
     feed: [], ms: -1, day: null, dayStart: Date.now(), seen: new Set(), first: true, msCfg: DEFAULT_MS, lastMs: 0, sound: (() => { try { return localStorage.getItem("omzet_sound") !== "0"; } catch { return true; } })(), pings: [], marks: [] };
   const nowMs = () => (S.sim ? S.simT : Date.now());
+  // tanggal (YYYY-MM-DD) ↔ teks, aman dari selisih zona waktu
+  const ymd = (ms) => new Date(ms).toLocaleDateString("en-CA", { timeZone: TZ });
+  const dOf = (k) => { const [y, m, d] = k.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d, 12)); };
+  const fmtD = (k, o) => dOf(k).toLocaleDateString("id-ID", { timeZone: "UTC", ...o });
+  const todayKey = () => ymd(Date.now());
+  const simDay = () => (S.sim ? S.simDate : null);
+  const dayWord = () => { const k = simDay(); return !k || k === todayKey() ? "hari ini" : fmtD(k, { day: "numeric", month: "short" }); };
+  const setDayLabels = () => {
+    const w = dayWord();
+    $("revLabel").textContent = "Omzet dibayar " + w;
+    $("brandSub").textContent = "Omzet semua toko · " + w;
+    const k = simDay() || todayKey();
+    $("dateTxt").textContent = fmtD(k, { weekday: "long", day: "numeric", month: "short", year: "numeric" });
+  };
   const minuteNow = () => Math.max(0, (nowMs() - S.dayStart) / 60000);
 
   /* ---------- milestone: kelipatan atau daftar sendiri ---------- */
@@ -41,7 +55,7 @@ export function startDashboard(): () => void {
     $("sPend").textContent = fmt(S.pend);
     $("sCr").textContent = (S.created ? Math.round((S.createdPaid / S.created) * 100) : 0) + "%";
     $("pendTxt").innerHTML = "<b>" + fmt(S.pend) + " order</b> sudah dibuat tapi belum dibayar";
-    $("feedCount").textContent = fmt(S.paid) + " hari ini";
+    $("feedCount").textContent = fmt(S.paid) + " " + dayWord();
     const nx = msAbove(S.rev), pv = msBelow(S.rev);
     if (nx) {
       $("goalTxt").innerHTML = "Milestone berikutnya <b>Rp" + fmt(nx) + "</b> · kurang " + esc(rpk(nx - S.rev));
@@ -55,13 +69,14 @@ export function startDashboard(): () => void {
     $("rev").innerHTML = "<small>Rp</small>" + fmt(S.shown);
     requestAnimationFrame(tick);
   }
-  const clock = () => { $("clock").textContent = new Date(nowMs()).toLocaleTimeString("id-ID", { timeZone: TZ }); };
+  const clock = () => { $("clock").textContent = new Date(nowMs()).toLocaleTimeString("id-ID", { timeZone: TZ }); setDayLabels(); };
   timers.push(setInterval(clock, 1000)); clock();
 
   /* ---------- feed (identitas & lokasi pembeli sengaja disamarkan) ---------- */
   const filler = (n) => Array.from({ length: n }, () => pick("abcdeghiklmnoprstuw")).join("");
   const ago = (iso) => {
     const x = Math.max(0, nowMs() - new Date(iso).getTime()) / 60000;
+    if (S.sim) return new Date(iso).toLocaleTimeString("id-ID", { timeZone: TZ, hour: "2-digit", minute: "2-digit" }); // simulasi: jam bayar asli
     return x < 1 ? "baru saja" : x < 60 ? Math.floor(x) + " mnt lalu" : new Date(iso).toLocaleTimeString("id-ID", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
   };
   const liHTML = (o, isNew) => `<li${isNew ? ' class="new"' : ""}><span class="src" title="Scalev"><img src="/scalev.png" alt="Scalev"></span><div><b><span class="blur" aria-hidden="true">${filler(7 + Math.floor(Math.random() * 6))} · ${filler(5 + Math.floor(Math.random() * 5))}</span></b><span><span class="blur" aria-hidden="true">${filler(12 + Math.floor(Math.random() * 10))} · ${filler(4 + Math.floor(Math.random() * 4))}</span></span></div><em>+${esc(rpk(Number(o.amount) || 0))}<small data-t="${esc(o.paid_at)}">${esc(ago(o.paid_at))}</small></em></li>`;
@@ -304,7 +319,8 @@ export function startDashboard(): () => void {
   /* ---------- simulasi hari ini: putar ulang order dibayar hari ini dari Rp0 ---------- */
   let simTimers = [], simTick = null;
   const cd = document.createElement("div"); cd.id = "simCd"; cd.hidden = true; document.body.appendChild(cd);
-  const setSimBtn = () => { const b = $("bSim"); if (b) b.textContent = S.sim ? "Hentikan simulasi" : "Simulasi hari ini"; };
+  const simLabel = () => (S.selDate && S.selDate !== todayKey() ? "Simulasi " + fmtD(S.selDate, { day: "numeric", month: "short", year: "numeric" }) : "Simulasi hari ini");
+  const setSimBtn = () => { const b = $("bSim"); if (b) b.textContent = S.sim ? "Hentikan simulasi" : simLabel(); };
   function stopSim(msg) {
     simTimers.forEach(clearTimeout); simTimers = []; clearInterval(simTick); simTick = null; cd.hidden = true;
     S.sim = false; S.first = true; S.pings = []; S.marks = []; setSimBtn(); clock();
@@ -316,12 +332,13 @@ export function startDashboard(): () => void {
     $("status").className = "status"; $("status").textContent = "Menyiapkan simulasi…";
     let orders = [];
     try {
-      const r = await fetch("/api/replay", { cache: "no-store" });
+      const r = await fetch("/api/replay" + (S.selDate ? "?date=" + S.selDate : ""), { cache: "no-store" });
       if (r.status === 401) { location.href = "/login"; return; }
       const d = await r.json(); if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
-      orders = d.orders || []; S.dayStart = new Date(d.day_start).getTime();
+      orders = d.orders || []; S.dayStart = new Date(d.day_start).getTime(); S.simDate = d.date;
+      S.created = d.created ?? S.created; S.createdPaid = d.created_paid ?? S.createdPaid; S.pend = d.pending ?? S.pend; if (d.yday_bins) S.yday = d.yday_bins;
     } catch (e) { $("status").className = "status err"; $("status").textContent = "Simulasi gagal dimuat: " + (e?.message || e); return; }
-    if (!orders.length) { $("status").textContent = "Belum ada order dibayar hari ini untuk disimulasikan."; return; }
+    if (!orders.length) { $("status").textContent = "Belum ada order dibayar di " + (S.selDate ? fmtD(S.selDate, { day: "numeric", month: "long" }) : "hari ini") + " untuk disimulasikan."; S.first = true; return; }
     // reset tampilan ke nol
     S.sim = true; setSimBtn();
     const T = orders.map((o) => new Date(o.paid_at).getTime());
@@ -334,7 +351,7 @@ export function startDashboard(): () => void {
     T.forEach((t) => { w += Math.min(4000, Math.max(500, ((t - prev) / span) * total)); keys.push([w, t]); prev = t; });
     // hitung mundur 3-2-1 supaya sempat mulai rekam
     let n = 3; cd.textContent = n; cd.hidden = false;
-    $("status").textContent = "Simulasi hari ini · " + orders.length + " order";
+    $("status").textContent = "Simulasi " + fmtD(S.simDate, { weekday: "long", day: "numeric", month: "long" }) + " · " + orders.length + " order";
     const step = () => { n--; if (n > 0) { cd.textContent = n; simTimers.push(setTimeout(step, 1000)); } else { cd.hidden = true; run(); } };
     simTimers.push(setTimeout(step, 1000));
     function run() {
@@ -357,6 +374,52 @@ export function startDashboard(): () => void {
   }
   const onSim = () => startSim();
   $("bSim").addEventListener("click", onSim);
+
+  /* ---------- kalender omzet per tanggal ---------- */
+  const calCache = {}; let calMonth = todayKey().slice(0, 7);
+  const calDlg = $("calDlg");
+  const shortJt = (n) => (n >= 1e6 ? (n / 1e6).toLocaleString("id-ID", { maximumFractionDigits: n >= 1e7 ? 1 : 2 }) + "jt" : Math.round(n / 1e3) + "rb");
+  async function loadCal(m) {
+    if (calCache[m] && m !== todayKey().slice(0, 7)) return calCache[m];
+    const r = await fetch("/api/calendar?month=" + m, { cache: "no-store" });
+    if (r.status === 401) { location.href = "/login"; return {}; }
+    const d = await r.json(); if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
+    return (calCache[m] = d.days || {});
+  }
+  async function drawCal() {
+    const [y, m] = calMonth.split("-").map(Number), tk = todayKey(), sel = S.selDate || tk;
+    $("calTitle").textContent = dOf(calMonth + "-01").toLocaleDateString("id-ID", { timeZone: "UTC", month: "long", year: "numeric" });
+    $("calNext").disabled = calMonth >= tk.slice(0, 7);
+    const grid = $("calGrid"); grid.setAttribute("aria-busy", "true");
+    let days = {};
+    try { days = await loadCal(calMonth); $("calErr").textContent = ""; } catch (e) { $("calErr").textContent = "Gagal memuat kalender: " + (e?.message || e); }
+    const first = (dOf(calMonth + "-01").getUTCDay() + 6) % 7, nDays = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    let html = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"].map((w) => `<span class="calw">${w}</span>`).join("");
+    for (let i = 0; i < first; i++) html += "<span></span>";
+    let tot = 0;
+    for (let d = 1; d <= nDays; d++) {
+      const k = calMonth + "-" + String(d).padStart(2, "0"), v = days[k], rev = v ? Number(v.revenue) : 0, fut = k > tk; tot += rev;
+      html += `<button type="button" class="cald${k === sel ? " sel" : ""}${k === tk ? " today" : ""}" data-k="${k}" ${fut ? "disabled" : ""} aria-pressed="${k === sel}" aria-label="${esc(fmtD(k, { day: "numeric", month: "long" }))}${rev ? ", omzet Rp" + fmt(rev) : ""}"><b>${d}</b><i>${rev ? esc(shortJt(rev)) : ""}</i></button>`;
+    }
+    grid.innerHTML = html; grid.removeAttribute("aria-busy");
+    $("calSum").innerHTML = "Total bulan ini <b>Rp" + fmt(tot) + "</b>";
+    const sv = (calCache[sel.slice(0, 7)] || {})[sel];
+    $("calSel").innerHTML = `<b>${esc(fmtD(sel, { weekday: "long", day: "numeric", month: "long", year: "numeric" }))}</b><span>${sv ? "Rp" + fmt(Number(sv.revenue)) + " · " + fmt(sv.paid) + " order dibayar" : "Belum ada omzet"}</span>`;
+    $("calGo").disabled = !sv; $("calGo").textContent = sel === tk ? "Simulasikan hari ini" : "Simulasikan tanggal ini";
+  }
+  const openCal = () => { calMonth = (S.selDate || todayKey()).slice(0, 7); calDlg.hidden = false; drawCal(); $("calClose").focus(); };
+  const closeCal = () => { calDlg.hidden = true; $("bDate").focus(); };
+  const onCalClick = (e) => {
+    if (e.target === calDlg) return closeCal();
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.k) { S.selDate = b.dataset.k === todayKey() ? null : b.dataset.k; setSimBtn(); drawCal(); }
+    else if (b.id === "calPrev" || b.id === "calNext") { const [y, m] = calMonth.split("-").map(Number); const dt = new Date(Date.UTC(y, m - 1 + (b.id === "calNext" ? 1 : -1), 1)); calMonth = dt.toISOString().slice(0, 7); drawCal(); }
+    else if (b.id === "calToday") { S.selDate = null; calMonth = todayKey().slice(0, 7); setSimBtn(); drawCal(); }
+    else if (b.id === "calClose") closeCal();
+    else if (b.id === "calGo") { calDlg.hidden = true; if (S.sim) stopSim(); startSim(); }
+  };
+  const onCalKey = (e) => { if (e.key === "Escape" && !calDlg.hidden) closeCal(); };
+  calDlg.addEventListener("click", onCalClick); addEventListener("keydown", onCalKey); $("bDate").addEventListener("click", openCal);
 
   /* ---------- dialog atur milestone ---------- */
   const parseRp = (txt) => {
@@ -446,6 +509,7 @@ export function startDashboard(): () => void {
     alive = false; timers.forEach((t) => { clearTimeout(t); clearInterval(t); }); roC.disconnect(); roG.disconnect();
     $("bMs")?.removeEventListener("click", onMs); $("ms")?.removeEventListener("click", onClose);
     $("bSound")?.removeEventListener("click", onSound); $("bSim")?.removeEventListener("click", onSim);
+    calDlg?.removeEventListener("click", onCalClick); removeEventListener("keydown", onCalKey); $("bDate")?.removeEventListener("click", openCal);
     simTimers.forEach(clearTimeout); clearInterval(simTick); cd.remove();
     bMenu?.removeEventListener("click", onMenuBtn); menu?.removeEventListener("click", onMenuItem);
     document.removeEventListener("click", onDocClick); removeEventListener("keydown", onMenuKey);
